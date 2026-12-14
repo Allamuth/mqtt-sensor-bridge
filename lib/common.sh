@@ -96,6 +96,3 @@ publish_mqtt() {
   fi
   "${cmd[@]}"
 }
-
-publish_sensor_available()   { publish_mqtt "$1" "online"  "false"; }
-publish_sensor_unavailable() { publish_mqtt "$1" "offline" "true";  }
