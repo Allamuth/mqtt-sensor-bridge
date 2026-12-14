@@ -111,4 +111,4 @@ WantedBy=timers.target
 
 ## AI Assistance Disclosure
 
-This project was developed with the assistance of Mistral Vibe AI as part of an experiment to test generative AI for coding tasks.
+This project was developed with the assistance of Mistral Vibe AI. Just out of fun and to test generative AI for codings tasks.
