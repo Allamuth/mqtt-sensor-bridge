@@ -324,11 +324,13 @@ handle_drives() {
           capacity=$(echo "${smartctl_output}" | awk -F'[][]' \
             '/User Capacity:/ {print $2}')
 
-          if echo "${smartctl_output}" | grep -qiE \
-            "Solid State|SSD|NAND|Rotation Rate.* 1"; then
+          if grep -qiE \
+            "Solid State|SSD|NAND|Rotation Rate.* 1" \
+            <<< "${smartctl_output}"; then
             drive_type="ssd"
-          elif echo "${smartctl_output}" | grep -qiE \
-            "Rotation Rate.*[0-9]+ rpm"; then
+          elif grep -qiE \
+            "Rotation Rate.*[0-9]+ rpm" \
+            <<< "${smartctl_output}"; then
             drive_type="hdd"
           else
             drive_type="unknown"

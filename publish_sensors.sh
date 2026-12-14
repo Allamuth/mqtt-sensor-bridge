@@ -100,6 +100,8 @@ load_drives_cache() {
 #######################################
 # Parse a pipe-delimited drive record from the cache.
 # Record format: drive|model|serial|capacity|drive_type|attributes
+# Only the drive path and attribute list are used for publishing;
+# the remaining fields are read as placeholders.
 # Globals:
 #   None
 # Arguments:
@@ -110,12 +112,12 @@ load_drives_cache() {
 #   1 if the record is malformed.
 #   0 on success.
 # Creates:
-#   DRIVE_PATH, MODEL, SERIAL_NUMBER, CAPACITY, DRIVE_TYPE, ATTRIBUTES
+#   DRIVE_PATH, ATTRIBUTES
 #######################################
 parse_drive_record() {
   local record="$1"
 
-  IFS='|' read -r DRIVE_PATH MODEL SERIAL_NUMBER CAPACITY DRIVE_TYPE ATTRIBUTES \
+  IFS='|' read -r DRIVE_PATH _ _ _ _ ATTRIBUTES \
     <<< "$record"
 
   if [[ -z "$DRIVE_PATH" || -z "$ATTRIBUTES" ]]; then
@@ -222,12 +224,40 @@ handle_publish() {
     publish_sensor_available "/${drive_path}_${attr_id}/available"
   }
 
+  #######################################
+  # Mark one or all sensors of a drive as unavailable.
+  # Only the availability topic is set to offline (retained); no state
+  # message is published, so HA shows the sensor as unavailable.
+  # Globals:
+  #   None (uses publish_sensor_unavailable from common.sh)
+  # Arguments:
+  #   $1 - drive_path: Drive path without /dev/ prefix (e.g. sda).
+  #   $2 - attr_list: Space-separated SMART attribute IDs.
+  # Outputs:
+  #   Publishes "offline" to the availability topics (retained=true).
+  #   Writes status messages to STDERR.
+  # Returns:
+  #   None
+  #######################################
+  mark_sensors_offline() {
+    local drive_path="$1"
+    local attr_list="$2"
+    local attr_id
+
+    for attr_id in $attr_list; do
+      publish_sensor_unavailable "/${drive_path}_${attr_id}/available"
+      echo "Marked ${drive_path} attr ${attr_id} offline" >&2
+    done
+  }
+
   local record
 
   for record in "${CACHED_DRIVES[@]}"; do
     parse_drive_record "$record" || continue
 
     if ! fetch_smart_output "/dev/${DRIVE_PATH}"; then
+      # Whole drive unreadable: mark all of its cached sensors offline.
+      mark_sensors_offline "$DRIVE_PATH" "${ATTRIBUTES//,/ }"
       continue
     fi
 
@@ -237,7 +267,8 @@ handle_publish() {
         publish_sensor_state "$DRIVE_PATH" "$attr_id" "$raw_value"
         echo "Published ${DRIVE_PATH} attr ${attr_id}: ${raw_value}" >&2
       else
-        echo "WARNING: No value for ${DRIVE_PATH} attr ${attr_id}" >&2
+        # Single attribute gone: mark only this sensor offline.
+        mark_sensors_offline "$DRIVE_PATH" "$attr_id"
       fi
     done
   done
