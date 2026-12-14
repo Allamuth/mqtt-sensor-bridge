@@ -206,38 +206,6 @@ init_caches() {
 }
 
 #######################################
-# Publish a message indicating a sensor is available.
-# Globals:
-#   None (uses publish_mqtt which uses MQTT globals)
-# Arguments:
-#   $1 - topic_suffix: The suffix to append to the base MQTT topic.
-# Outputs:
-#   Publishes "online" to the ../available topic with retained=false.
-# Returns:
-#   None
-#######################################
-publish_sensor_available() {
-  local topic_suffix="$1"
-  publish_mqtt "$topic_suffix" "online" "false"
-}
-
-#######################################
-# Publish a message indicating a sensor is unavailable.
-# Globals:
-#   None (uses publish_mqtt which uses MQTT globals)
-# Arguments:
-#   $1 - topic_suffix: The suffix to append to the base MQTT topic.
-# Outputs:
-#   Publishes "offline" to the ../available topic with retained=true.
-# Returns:
-#   None
-#######################################
-publish_sensor_unavailable() {
-  local topic_suffix="$1"
-  publish_mqtt "$topic_suffix" "offline" "true"
-}
-
-#######################################
 # Publish a discovery message to MQTT for Home Assistant auto-discovery.
 # Globals:
 #   None (uses publish_mqtt which uses MQTT globals)

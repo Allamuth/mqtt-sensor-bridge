@@ -49,6 +49,12 @@ check_environment() {
     environment_error=true
   fi
 
+  # Check if nc is installed (required by check_MQTT_broker).
+  if ! command -v nc &> /dev/null; then
+    echo "Error: nc not found. Install netcat (e.g. netcat-openbsd)." >&2
+    environment_error=true
+  fi
+
   if [[ "$environment_error" = true ]]; then
     exit 1
   fi
@@ -69,7 +75,7 @@ check_environment() {
 #######################################
 check_MQTT_broker() {
   if ! nc -z "$MQTT_BROKER" "$MQTT_PORT" 2>/dev/null; then
-    echo "Error: MQTT broker not available at ${MQTT_BROKER}:{$MQTT_PORT}" >&2
+    echo "Error: MQTT broker not available at ${MQTT_BROKER}:${MQTT_PORT}" >&2
     exit 1
   fi
 }
@@ -95,4 +101,36 @@ publish_mqtt() {
     cmd+=(-u "$MQTT_USER" -P "$MQTT_PASSWORD")
   fi
   "${cmd[@]}"
+}
+
+#######################################
+# Publish a message indicating a sensor is available.
+# Globals:
+#   None (uses publish_mqtt which uses MQTT globals)
+# Arguments:
+#   $1 - topic_suffix: The suffix to append to the base MQTT topic.
+# Outputs:
+#   Publishes "online" to the ../available topic with retained=false.
+# Returns:
+#   None
+#######################################
+publish_sensor_available() {
+  local topic_suffix="$1"
+  publish_mqtt "$topic_suffix" "online" "false"
+}
+
+#######################################
+# Publish a message indicating a sensor is unavailable.
+# Globals:
+#   None (uses publish_mqtt which uses MQTT globals)
+# Arguments:
+#   $1 - topic_suffix: The suffix to append to the base MQTT topic.
+# Outputs:
+#   Publishes "offline" to the ../available topic with retained=true.
+# Returns:
+#   None
+#######################################
+publish_sensor_unavailable() {
+  local topic_suffix="$1"
+  publish_mqtt "$topic_suffix" "offline" "true"
 }
