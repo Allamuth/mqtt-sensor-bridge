@@ -1,14 +1,16 @@
 #!/bin/bash
 
+set -euo pipefail
+
 # Default configuration
 # MQTT broker defaults
-readonly MQTT_BROKER="localhost"
-readonly MQTT_PORT="1883"
-readonly MQTT_USER=""
-readonly MQTT_PASSWORD=""
-readonly MQTT_DISCOVERY_BASE_TOPIC="homeassistant/sensor/host_$(hostname | tr - _)"
+MQTT_BROKER="localhost"
+MQTT_PORT="1883"
+MQTT_USER=""
+MQTT_PASSWORD=""
+MQTT_DISCOVERY_BASE_TOPIC="homeassistant/sensor/host_$(hostname | tr - _)"
 # default cache directory
-readonly CACHE_DIR="/var/cache/discover_sensors"
+CACHE_DIR="/var/cache/discover_sensors"
 # default hostname
 HOSTNAME=$(hostname)
 
@@ -50,6 +52,9 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+# Readonly configuration (can be overridden by CLI args above)
+readonly MQTT_BROKER MQTT_PORT MQTT_USER MQTT_PASSWORD MQTT_DISCOVERY_BASE_TOPIC CACHE_DIR HOSTNAME
 
 # Function to publish sensor value to MQTT
 publish_mqtt() {
