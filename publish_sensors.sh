@@ -1,5 +1,23 @@
 #!/bin/bash
 
+#######################################
+# publish_sensors.sh - Publish SMART sensor values of all drives in the
+# system to MQTT for Home Assistant integration. Drive and sensor
+# metadata is read from the cache written by discover_sensors.sh.
+#
+# Usage: publish_sensors.sh [OPTIONS]
+#
+# Options:
+#   -b, --broker HOST     MQTT broker hostname (default: localhost)
+#   -p, --port PORT       MQTT broker port (default: 1883)
+#   -u, --user USERNAME   MQTT username
+#   -P, --password PASS   MQTT password
+#   -t, --topic TOPIC     MQTT base topic
+#   -c, --cache-dir DIR   Cache directory (default: /var/cache/discover_sensors)
+#   -h, --help            Show this help message
+#
+#######################################
+
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -46,22 +64,201 @@ while [[ $# -gt 0 ]]; do
 done
 
 # Readonly configuration (can be overridden by CLI args above)
-readonly MQTT_BROKER MQTT_PORT MQTT_USER MQTT_PASSWORD MQTT_DISCOVERY_BASE_TOPIC CACHE_DIR HOSTNAME
+readonly MQTT_BROKER MQTT_PORT MQTT_USER MQTT_PASSWORD MQTT_DISCOVERY_BASE_TOPIC CACHE_DIR
 
+#######################################
+# Load the drives cache written by discover_sensors.sh.
+# Globals:
+#   CACHE_DIR
+# Outputs:
+#   Writes error messages to STDERR if the cache is missing or empty.
+#   Writes a status message to STDERR on success.
+# Returns:
+#   1 if the cache file is missing or contains no drives.
+#   0 on success.
+# Creates:
+#   CACHED_DRIVES - Array of pipe-delimited drive records.
+#######################################
+load_drives_cache() {
+  local cache_file="${CACHE_DIR}/drives.cache"
 
-# TODO: look for other attributes to process and include them here including proper handling per device, run smartctl once to safe on time!
-# TODO: include drive name and slot? if possible. ID is written on drive so would be a good way to order them to location in case
-#TODO: if value is missing send retained unavailable to ensure reporting at HA side
-# Process each device
-for device in $devices; do
-    topic_suffix="disk_temp/$device"
+  if [[ ! -f "$cache_file" ]]; then
+    echo "Error: drives cache not found at ${cache_file}. Run discover_sensors.sh first." >&2
+    return 1
+  fi
 
-    # Get the raw temperature value from attribute 190 or 194
-    temp=$(smartctl -A "$device" 2>/dev/null | awk '/^190/ {print $10; exit} /^194/ {print $10}')
+  mapfile -t CACHED_DRIVES < "$cache_file"
 
-    if [[ -n "$temp" ]]; then
-        publish_mqtt "$topic_suffix" "$temp"
-    else
-        publish_mqtt "$topic_suffix" "unavailable" "true"
+  if [[ ${#CACHED_DRIVES[@]} -eq 0 ]]; then
+    echo "Error: drives cache at ${cache_file} is empty. Run discover_sensors.sh first." >&2
+    return 1
+  fi
+
+  echo "Loaded ${#CACHED_DRIVES[@]} drive(s) from cache." >&2
+}
+
+#######################################
+# Parse a pipe-delimited drive record from the cache.
+# Record format: drive|model|serial|capacity|drive_type|attributes
+# Globals:
+#   None
+# Arguments:
+#   $1 - drive_record: Pipe-delimited cache record.
+# Outputs:
+#   Writes a warning to STDERR if the record is malformed.
+# Returns:
+#   1 if the record is malformed.
+#   0 on success.
+# Creates:
+#   DRIVE_PATH, MODEL, SERIAL_NUMBER, CAPACITY, DRIVE_TYPE, ATTRIBUTES
+#######################################
+parse_drive_record() {
+  local record="$1"
+
+  IFS='|' read -r DRIVE_PATH MODEL SERIAL_NUMBER CAPACITY DRIVE_TYPE ATTRIBUTES \
+    <<< "$record"
+
+  if [[ -z "$DRIVE_PATH" || -z "$ATTRIBUTES" ]]; then
+    echo "WARNING: Skipping malformed cache record: ${record}" >&2
+    return 1
+  fi
+}
+
+#######################################
+# Handle publishing of all cached drive sensors.
+# This is the main function that orchestrates SMART reading,
+# value extraction and MQTT publishing.
+# Globals:
+#   MQTT_DISCOVERY_BASE_TOPIC
+#   CACHED_DRIVES
+# Arguments:
+#   None
+# Outputs:
+#   Writes status messages to STDERR.
+#   Publishes state and availability messages to MQTT.
+# Returns:
+#   None
+#######################################
+handle_publish() {
+
+  #######################################
+  # Read the SMART attribute table of a drive with a single smartctl call.
+  # smartctl exits nonzero on failing SMART health while still printing
+  # the table, so only an empty output is treated as a failure.
+  # Globals:
+  #   None
+  # Arguments:
+  #   $1 - drive_path: Full device path (e.g. /dev/sda).
+  # Outputs:
+  #   Writes a warning to STDERR if attributes cannot be read.
+  # Returns:
+  #   1 if no attribute table was returned.
+  #   0 on success.
+  # Creates:
+  #   SMART_OUTPUT - Full smartctl attribute output.
+  #######################################
+  fetch_smart_output() {
+    local drive_path="$1"
+
+    SMART_OUTPUT="$(smartctl -A "$drive_path" 2>/dev/null || true)"
+    if [[ -z "$SMART_OUTPUT" ]]; then
+      echo "WARNING: Could not read SMART attributes for ${drive_path}" >&2
+      return 1
     fi
-done
+  }
+
+  #######################################
+  # Extract the raw value of one SMART attribute from smartctl output.
+  # Takes only the first token of the raw column, as raw values can
+  # contain multiple words (e.g. "0x0018 200 200 000").
+  # Globals:
+  #   None
+  # Arguments:
+  #   $1 - smartctl_output: Full smartctl attribute output.
+  #   $2 - attr_id: SMART attribute ID.
+  # Outputs:
+  #   Writes the raw value to STDOUT.
+  # Returns:
+  #   1 if the attribute is missing or has no raw value.
+  #   0 on success.
+  #######################################
+  extract_raw_value() {
+    local smartctl_output="$1"
+    local attr_id="$2"
+    local raw_value
+
+    raw_value="$(awk -v id="$attr_id" \
+      '$1 == id { if (NF >= 10) { print $10 } exit }' \
+      <<< "$smartctl_output")"
+
+    if [[ -z "$raw_value" ]]; then
+      return 1
+    fi
+    echo "$raw_value"
+  }
+
+  #######################################
+  # Publish one sensor reading as JSON and mark the sensor available.
+  # Globals:
+  #   None (uses publish_mqtt / publish_sensor_available from common.sh)
+  # Arguments:
+  #   $1 - drive_path: Drive path without /dev/ prefix (e.g. sda).
+  #   $2 - attr_id: SMART attribute ID.
+  #   $3 - value: Raw sensor value.
+  # Outputs:
+  #   Publishes {"value": ...} to the state topic (retained=false)
+  #   and "online" to the availability topic (retained=false).
+  # Returns:
+  #   None
+  #######################################
+  publish_sensor_state() {
+    local drive_path="$1"
+    local attr_id="$2"
+    local value="$3"
+    local payload
+
+    payload="$(jq -nc --arg value "$value" '{"value": $value}')"
+    publish_mqtt "/${drive_path}_${attr_id}/state" "$payload" "false"
+    publish_sensor_available "/${drive_path}_${attr_id}/available"
+  }
+
+  local record
+
+  for record in "${CACHED_DRIVES[@]}"; do
+    parse_drive_record "$record" || continue
+
+    if ! fetch_smart_output "/dev/${DRIVE_PATH}"; then
+      continue
+    fi
+
+    local attr_id raw_value
+    for attr_id in ${ATTRIBUTES//,/ }; do
+      if raw_value="$(extract_raw_value "$SMART_OUTPUT" "$attr_id")"; then
+        publish_sensor_state "$DRIVE_PATH" "$attr_id" "$raw_value"
+        echo "Published ${DRIVE_PATH} attr ${attr_id}: ${raw_value}" >&2
+      else
+        echo "WARNING: No value for ${DRIVE_PATH} attr ${attr_id}" >&2
+      fi
+    done
+  done
+}
+
+
+#######################################
+# Main script execution.
+# Orchestrates environment checks, broker verification, cache loading
+# and publishing of all cached drive sensors.
+# Globals:
+#   All global variables defined above
+# Arguments:
+#   None (uses command-line arguments parsed earlier)
+# Outputs:
+#   Writes status/error messages to STDERR.
+# Returns:
+#   Exit status from the last command (0 on success, 1 on failure).
+#######################################
+
+check_environment
+check_MQTT_broker
+load_drives_cache
+handle_publish
