@@ -19,18 +19,9 @@
 
 set -euo pipefail
 
-# Default configuration
-# Default hostname
-HOST_NAME="$(hostname | tr '-' '_')"
-readonly HOST_NAME
-# MQTT broker defaults
-MQTT_BROKER="localhost"
-MQTT_PORT="1883"
-MQTT_USER=""
-MQTT_PASSWORD=""
-MQTT_DISCOVERY_BASE_TOPIC="homeassistant/sensor/host_${HOST_NAME}"
-# default cache directory
-CACHE_DIR="/var/cache/discover_sensors"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/common.sh
+source "${SCRIPT_DIR}/lib/common.sh"
 
 # Parse command line arguments
 while [[ $# -gt 0 ]]; do
@@ -212,100 +203,6 @@ init_caches() {
     cache_path="$(tr '[:lower:]' '[:upper:]' <<< "$type")_CACHE_FILE"
     declare -g "$cache_path"="$cache_file"
   done
-}
-
-#######################################
-# Check if required commands are available in the environment.
-# Globals:
-#   None
-# Arguments:
-#   None
-# Outputs:
-#   Writes error messages to STDERR if commands are missing.
-# Returns:
-#   1 if mosquitto_pub, smartctl, or jq is not found.
-#   0 if all required commands are available.
-#######################################
-check_environment() {
-  local environment_error=false
-
-  # Check if mosquitto_pub is installed.
-  if ! command -v mosquitto_pub &> /dev/null; then
-    echo "Error: mosquitto_pub not found. Install mosquitto-clients." >&2
-    environment_error=true
-  fi
-
-  # Check if smartctl is insalled.
-  if ! command -v smartctl &> /dev/null; then
-    echo "Error: smartctl not found. Install smartmontools." >&2
-    environment_error=true
-  fi
-
-  # Check if jq is installed.
-  if ! command -v jq &> /dev/null; then
-    echo "Error: jq not found. Install jq." >&2
-    environment_error=true
-  fi
-
-  if [[ "$environment_error" = true ]]; then
-    exit 1
-  fi
-}
-
-#######################################
-# Check if a MQTT Broker is running and reachable.
-# Globals:
-#   MQTT_BROKER
-#   MQTT_PORT
-# Arguments:
-#   None
-# Outputs:
-#   Writes error message to STDERR if broker is unavailable.
-# Returns:
-#   Exits with status 1 if broker is not available.
-#   Returns 0 if broker is reachable.
-#######################################
-check_MQTT_broker() {
-  if ! nc -z "$MQTT_BROKER" "$MQTT_PORT" 2>/dev/null; then
-    echo "Error: MQTT broker not available at ${MQTT_BROKER}:{$MQTT_PORT}" >&2
-    exit 1
-  fi
-}
-
-#######################################
-# Publish a sensor value to MQTT broker.
-# Globals:
-#   MQTT_BROKER
-#   MQTT_PORT
-#   MQTT_USER
-#   MQTT_PASSWORD
-#   MQTT_DISCOVERY_BASE_TOPIC
-# Arguments:
-#   $1 - topic_suffix: The suffix to append to the base MQTT topic.
-#   $2 - value: The value to publish.
-#   $3 - retained: Boolean flag (true/1/false/0) for retained message.
-# Outputs:
-#   Publishes the value to the MQTT broker.
-# Returns:
-#   None
-#######################################
-publish_mqtt() {
-  local topic_suffix="$1"
-  local value="$2"
-  local retained="$3"
-  local full_topic="${MQTT_DISCOVERY_BASE_TOPIC}${topic_suffix}"
-
-  # set retained flag if retained_flag is true
-  local retained_flag=""
-  if [[ "$retained" == "true" || "$retained" == "1" ]]; then
-    retained_flag="-r"
-  fi
-
-  if [[ -n "$MQTT_USER" ]]; then
-    mosquitto_pub -h "$MQTT_BROKER" -p "$MQTT_PORT" -u "$MQTT_USER" -P "$MQTT_PASSWORD" -t "$full_topic" -m "$value" -q 1 "$retained_flag"
-  else
-    mosquitto_pub -h "$MQTT_BROKER" -p "$MQTT_PORT" -t "$full_topic" -m "$value" -q 1 "$retained_flag"
-  fi
 }
 
 #######################################

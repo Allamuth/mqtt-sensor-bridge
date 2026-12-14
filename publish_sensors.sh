@@ -2,17 +2,9 @@
 
 set -euo pipefail
 
-# Default configuration
-# MQTT broker defaults
-MQTT_BROKER="localhost"
-MQTT_PORT="1883"
-MQTT_USER=""
-MQTT_PASSWORD=""
-MQTT_DISCOVERY_BASE_TOPIC="homeassistant/sensor/host_$(hostname | tr - _)"
-# default cache directory
-CACHE_DIR="/var/cache/discover_sensors"
-# default hostname
-HOSTNAME=$(hostname)
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/common.sh
+source "${SCRIPT_DIR}/lib/common.sh"
 
 # Parse command line arguments
 while [[ $# -gt 0 ]]; do
@@ -56,36 +48,6 @@ done
 # Readonly configuration (can be overridden by CLI args above)
 readonly MQTT_BROKER MQTT_PORT MQTT_USER MQTT_PASSWORD MQTT_DISCOVERY_BASE_TOPIC CACHE_DIR HOSTNAME
 
-# Function to publish sensor value to MQTT
-publish_mqtt() {
-    local topic_suffix=$1
-    local value=$2
-    local retained=$3
-    local full_topic="${mqtt_base_state_topic}${topic_suffix}"
-    
-    local retained_flag=""
-    if [[ "$retained" == "true" || "$retained" == "1" ]]; then
-        retained_flag="-r"
-    fi
-
-    if [[ -n "$mqtt_user" ]]; then
-        mosquitto_pub -h "$mqtt_broker" -p "$mqtt_port" -u "$mqtt_user" -P "$mqtt_password" -t "$full_topic" -m "$value" -q 1 $retained_flag
-    else
-        mosquitto_pub -h "$mqtt_broker" -p "$mqtt_port" -t "$full_topic" -m "$value" -q 1 $retained_flag
-    fi
-}
-
-# Check if mosquitto_pub is available
-if ! command -v mosquitto_pub &> /dev/null; then
-    echo "Error: mosquitto_pub not found. Please install mosquitto-clients." >&2
-    exit 1
-fi
-
-# Check if smartctl is available
-if ! command -v smartctl &> /dev/null; then
-    echo "Error: smartctl not found. Please install smartmontools." >&2
-    exit 1
-fi
 
 # TODO: look for other attributes to process and include them here including proper handling per device, run smartctl once to safe on time!
 # TODO: include drive name and slot? if possible. ID is written on drive so would be a good way to order them to location in case
