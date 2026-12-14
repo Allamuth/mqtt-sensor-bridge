@@ -3,7 +3,7 @@
 This repository contains two scripts for monitoring disk health via MQTT:
 
 - **`discover_sensors.sh`** - Discovers drives and SMART attributes, publishes Home Assistant MQTT discovery messages
-- **`publish_sensor.sh`** - Publishes actual sensor values to MQTT
+- **`publish_sensors.sh`** - Publishes actual sensor values to MQTT
 
 ## Requirements
 
@@ -20,7 +20,7 @@ This repository contains two scripts for monitoring disk health via MQTT:
 
 ### Publish sensor values:
 ```bash
-./publish_sensor.sh [OPTIONS]
+./publish_sensors.sh [OPTIONS]
 ```
 
 ### Common Options
