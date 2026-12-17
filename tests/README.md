@@ -9,6 +9,7 @@ external programs and captured SMART data, then validate the MQTT output.
 ```bash
 tests/run_tests.sh             # recording mode (no broker needed)
 tests/run_tests.sh --broker    # additionally verifies against a real mosquitto
+tests/test_config_lib.sh       # unit tests for the sensor config functions in lib/common.sh
 ```
 
 Both modes are self-contained: all files created at runtime live in a
@@ -52,6 +53,29 @@ mosquitto on port 18884.
   do not.
 - A discovery round on the same broker delivers exactly one config
   message per cached sensor (68 with the current fixtures).
+
+### Unit tests - test_config_lib.sh
+
+Standalone unit tests for the sensor config functions in `lib/common.sh`
+(no mocks, no broker, no root needed):
+
+- `validate_sensor_config`: missing/wrong `version`, non-object root,
+  non-array `drives`, invalid JSON, missing file; match checks (unknown
+  keys, empty match, non-object match, empty lists, non-string list
+  elements, non-string keys); attribute checks (unknown transform, bad
+  `source`, non-numeric attribute id, non-object attribute, non-string
+  `device_class`/`unit`/`name`), including multiple errors reported in one
+  run.
+- `load_sensor_config`: disabled when `SENSOR_CONFIG_FILE` is unset,
+  compact JSON in `SENSOR_CONFIG_JSON`, invalid configs leave the variable
+  empty and abort, unknown `device_class` only warns, missing file aborts.
+- `match_drive_config`: serial > model > family precedence, serials/model/
+  family lists match any element, keys are ANDed, first entry wins on
+  ties with an ambiguity warning naming the competing entries, no-match
+  and disabled-config produce no output, malformed `SENSOR_CONFIG_JSON`
+  fails loudly instead of looking like "no match", and the attribute TSV
+  output (attr/source/transform/device_class/unit/name) has correct
+  defaults and column order.
 
 ## Mocked programs
 
