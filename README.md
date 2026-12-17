@@ -124,6 +124,38 @@ WantedBy=timers.target
 
 ---
 
+## Roadmap
+
+Planned features and known gaps, roughly in the order they are intended to
+be worked on:
+
+- **Device-specific attribute configuration** (next major feature): SMART
+  attribute semantics differ between vendors (e.g. attribute 233 is a wear
+  percentage on Intel SSDs but a raw flash-write counter on Kingston SSDs).
+  A JSON configuration file will map drives (by model/family/serial) to
+  per-attribute handling: value source (raw/normalized), unit, device class
+  and named transforms (e.g. LBA-to-bytes with a sector size). Only a
+  generic, universally meaningful set of attributes stays hard-coded.
+- **Attribute suppression per config entry**: allow excluding individual
+  attributes from reporting via the configuration file.
+- **First-run helper**: a script that runs `smartctl` once and points the
+  user at potentially interesting attributes of their drives (similar to
+  what `lm_sensors` does with `sensors-detect`), to ease writing the config.
+- **Entity cleanup documentation/helper**: removing an attribute from the
+  config (or replacing a drive) leaves a stale Home Assistant entity behind;
+  document the manual cleanup (empty retained payload to the entity's
+  config topic) or provide a small helper.
+- **ZFS pool health monitoring**: monitor ZFS pool/vdev health through the
+  same MQTT library, as a future companion feature.
+- **Longer term**: the scripts have grown large for bash (~700/~400 LOC);
+  a rewrite in a more suitable language may make sense once the feature set
+  has settled. The test suite is intentionally contract-level so it can
+  survive such a rewrite.
+
+Contributions are welcome — the roadmap above is a good starting point, and
+[tests/README.md](tests/README.md) describes how the test suite verifies
+changes against real captured drive data.
+
 ## AI Assistance Disclosure
 
 This project was developed with the assistance of Mistral Vibe AI. Just out of fun and to test generative AI for codings tasks.
