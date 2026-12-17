@@ -1,0 +1,30 @@
+=== START OF READ SMART DATA SECTION ===
+SMART Attributes Data Structure revision number: 16
+Vendor Specific SMART Attributes with Thresholds:
+ID# ATTRIBUTE_NAME          FLAG     VALUE WORST THRESH TYPE      UPDATED  WHEN_FAILED RAW_VALUE
+  1 Raw_Read_Error_Rate     0x0032   000   100   000    Old_age   Always       -       0
+  9 Power_On_Hours          0x0032   100   100   000    Old_age   Always       -       13107
+ 12 Power_Cycle_Count       0x0032   100   100   000    Old_age   Always       -       1405
+148 Unknown_Attribute       0x0000   100   100   000    Old_age   Offline      -       1
+149 Unknown_Attribute       0x0000   100   100   000    Old_age   Offline      -       0
+167 Write_Protect_Mode      0x0000   100   100   000    Old_age   Offline      -       0
+168 SATA_Phy_Error_Count    0x0012   100   100   000    Old_age   Always       -       0
+169 Bad_Block_Rate          0x0000   100   100   000    Old_age   Offline      -       15
+170 Bad_Blk_Ct_Lat/Erl      0x0000   100   100   000    Old_age   Offline      -       0/13
+172 Erase_Fail_Count        0x0032   100   100   000    Old_age   Always       -       0
+173 MaxAvgErase_Ct          0x0000   100   100   000    Old_age   Offline      -       302 (Average 244)
+181 Program_Fail_Count      0x0032   100   100   000    Old_age   Always       -       0
+182 Erase_Fail_Count        0x0000   100   100   000    Old_age   Offline      -       1
+187 Reported_Uncorrect      0x0032   100   100   000    Old_age   Always       -       0
+192 Unsafe_Shutdown_Count   0x0012   100   100   000    Old_age   Always       -       82
+194 Temperature_Celsius     0x0022   071   048   000    Old_age   Always       -       29 (Min/Max 22/52)
+196 Reallocated_Event_Count 0x0032   100   100   000    Old_age   Always       -       1
+199 SATA_CRC_Error_Count    0x0032   100   100   000    Old_age   Always       -       0
+218 CRC_Error_Count         0x0032   100   100   000    Old_age   Always       -       0
+231 SSD_Life_Left           0x0000   025   025   000    Old_age   Offline      -       75
+233 Flash_Writes_GiB        0x0032   100   100   000    Old_age   Always       -       61431
+241 Lifetime_Writes_GiB     0x0032   100   100   000    Old_age   Always       -       16057
+242 Lifetime_Reads_GiB      0x0032   100   100   000    Old_age   Always       -       10640
+244 Average_Erase_Count     0x0000   100   100   000    Old_age   Offline      -       244
+245 Max_Erase_Count         0x0000   100   100   000    Old_age   Offline      -       302
+246 Total_Erase_Count       0x0000   100   100   000    Old_age   Offline      -       2518840

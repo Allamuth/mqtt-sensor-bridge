@@ -1,0 +1,16 @@
+=== START OF INFORMATION SECTION ===
+Model Family:     Seagate IronWolf
+Device Model:     ST4000VN008
+Serial Number:    ZTSTNA002
+LU WWN Device Id: 5 f000000 00000005
+Firmware Version: SC60
+User Capacity:    6,001,175,126,016 bytes [6.00 TB]
+Sector Sizes:     512 bytes logical, 4096 bytes physical
+Rotation Rate:    5425 rpm
+Form Factor:      3.5 inches
+Device is:        In smartctl database 7.5/5706
+ATA Version is:   ACS-3 T13/2161-D revision 5
+SATA Version is:  SATA 3.1, 6.0 Gb/s (current: 6.0 Gb/s)
+Local Time is:    Thu Jan  1 00:00:00 2026 CET
+SMART support is: Available - device has SMART capability.
+SMART support is: Enabled

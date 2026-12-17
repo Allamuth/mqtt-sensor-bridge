@@ -1,0 +1,29 @@
+=== START OF READ SMART DATA SECTION ===
+SMART Attributes Data Structure revision number: 1
+Vendor Specific SMART Attributes with Thresholds:
+ID# ATTRIBUTE_NAME          FLAG     VALUE WORST THRESH TYPE      UPDATED  WHEN_FAILED RAW_VALUE
+  5 Reallocated_Sector_Ct   0x0032   100   100   000    Old_age   Always       -       0
+  9 Power_On_Hours          0x0032   100   100   000    Old_age   Always       -       20871
+ 12 Power_Cycle_Count       0x0032   100   100   000    Old_age   Always       -       105
+170 Unknown_Attribute       0x0033   100   100   010    Pre-fail  Always       -       0
+171 Unknown_Attribute       0x0032   100   100   000    Old_age   Always       -       0
+172 Unknown_Attribute       0x0032   100   100   000    Old_age   Always       -       0
+173 Unknown_Attribute       0x0033   072   072   005    Pre-fail  Always       -       1808211968369
+174 Unknown_Attribute       0x0032   100   100   000    Old_age   Always       -       80
+183 Runtime_Bad_Block       0x0032   100   100   000    Old_age   Always       -       0
+184 End-to-End_Error        0x0033   100   100   090    Pre-fail  Always       -       0
+187 Reported_Uncorrect      0x0032   100   100   000    Old_age   Always       -       0
+190 Airflow_Temperature_Cel 0x0032   033   060   000    Old_age   Always       -       33 (Min/Max 16/60)
+192 Power-Off_Retract_Count 0x0032   100   100   000    Old_age   Always       -       80
+199 UDMA_CRC_Error_Count    0x0032   100   100   000    Old_age   Always       -       0
+225 Unknown_SSD_Attribute   0x0032   100   100   000    Old_age   Always       -       960828
+226 Unknown_SSD_Attribute   0x0032   100   100   000    Old_age   Always       -       0
+227 Unknown_SSD_Attribute   0x0032   100   100   000    Old_age   Always       -       0
+228 Power-off_Retract_Count 0x0032   100   100   000    Old_age   Always       -       0
+232 Available_Reservd_Space 0x0033   100   100   010    Pre-fail  Always       -       0
+233 Media_Wearout_Indicator 0x0032   070   070   000    Old_age   Always       -       0
+236 Unknown_Attribute       0x0032   070   070   000    Old_age   Always       -       0
+241 Total_LBAs_Written      0x0032   100   100   000    Old_age   Always       -       960828
+242 Total_LBAs_Read         0x0032   100   100   000    Old_age   Always       -       8411027
+249 Unknown_Attribute       0x0032   100   100   000    Old_age   Always       -       55449
+252 Unknown_Attribute       0x0032   100   100   000    Old_age   Always       -       421
