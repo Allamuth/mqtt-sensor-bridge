@@ -117,13 +117,13 @@ readonly -A HDD_ATTRS=(
 readonly -A ATTRS_CLASS_MAP=(
   [1]=""
   [2]=""
-  [3]="duration"
+  [3]="duration_ms"
   [4]=""
   [5]=""
   [6]=""
   [7]=""
   [8]=""
-  [9]="duration"
+  [9]="duration_h"
   [10]=""
   [11]=""
   [12]=""
@@ -145,19 +145,21 @@ readonly -A ATTRS_CLASS_MAP=(
   [198]=""
   [199]=""
   [200]=""
-  [232]="data_size"
-  [233]="data_size"
+  [232]="percent"
+  [233]="percent"
   [234]=""
   [235]=""
-  [240]="duration"
+  [240]="duration_h"
   [241]=""
   [242]=""
 )
 
 readonly -A CLASS_UOM_MAP=(
   ["temperature"]="°C"
-  ["duration"]="h"
+  ["duration_h"]="h"
+  ["duration_ms"]="ms"
   ["data_size"]="B"
+  ["percent"]="%"
 )
 
 readonly CACHE_TYPES=("drives" "sensors")
@@ -595,16 +597,32 @@ handle_drives() {
         local avail_topic="${MQTT_DISCOVERY_BASE_TOPIC}/${drive_path}_${attr_id}/available"
 
         # Look up device class and unit from mappings
+        # Look up device class and unit from mappings
         local device_class="${ATTRS_CLASS_MAP[$attr_id]:-}"
         local unit=""
-        [[ -n "$device_class" ]] && unit="${CLASS_UOM_MAP[$device_class]:-}"
+        if [[ -n "$device_class" ]]; then
+          unit="${CLASS_UOM_MAP[$device_class]:-}"
+        fi
+
+        # duration_h/duration_ms are internal unit variants of the HA
+        # "duration" class: strip the unit suffix and let the unit carry
+        # the scale. Internal classes without an HA equivalent (percent)
+        # publish no device_class at all - HA rejects unknown classes,
+        # a unit-only sensor is the valid representation.
+        local ha_device_class="$device_class"
+        ha_device_class="${ha_device_class%_h}"
+        ha_device_class="${ha_device_class%_ms}"
+        case "$ha_device_class" in
+          ""|temperature|duration|data_size) ;;
+          *) ha_device_class="" ;;
+        esac
 
         message=$(jq -n \
           --arg name "${drive_path} ${attr_name//_/ }" \
           --arg uid "${HOST_NAME}_${drive_path}_${attr_id}" \
           --arg st "${state_topic}" \
           --arg av "${avail_topic}" \
-          --arg dc "$device_class" \
+          --arg dc "$ha_device_class" \
           --arg uom "$unit" \
           --arg model "$model" \
           --arg serial_number "$serial_number" \

@@ -200,6 +200,99 @@ handle_publish() {
   }
 
   #######################################
+  # Extract the normalized VALUE of one SMART attribute from smartctl
+  # output (column 4). Used for attributes whose raw column is not the
+  # meaningful metric.
+  # Globals:
+  #   None
+  # Arguments:
+  #   $1 - smartctl_output: Full smartctl attribute output.
+  #   $2 - attr_id: SMART attribute ID.
+  # Outputs:
+  #   Writes the normalized value to STDOUT.
+  # Returns:
+  #   1 if the attribute is missing or has no value.
+  #   0 on success.
+  #######################################
+  extract_normalized_value() {
+    local smartctl_output="$1"
+    local attr_id="$2"
+    local value
+
+    value="$(awk -v id="$attr_id" \
+      '$1 == id { if (NF >= 4) { print $4 } exit }' \
+      <<< "$smartctl_output")"
+
+    if [[ -z "$value" ]]; then
+      return 1
+    fi
+    echo "$value"
+  }
+
+  #######################################
+  # Normalize a value for attributes with non-plain-numeric raw formats.
+  # Globals:
+  #   None
+  # Arguments:
+  #   $1 - attr_id: SMART attribute ID.
+  #   $2 - value: Extracted value.
+  # Outputs:
+  #   Writes the normalized value to STDOUT.
+  # Returns:
+  #   0 on success.
+  #######################################
+  normalize_raw_value() {
+    local attr_id="$1"
+    local value="$2"
+
+    case "$attr_id" in
+      # 9 Power_On_Hours / 240 Head_Flying_Hours: some drives report
+      # "38317h+15m+44.145s"; publish the leading hours count.
+      9|240)
+        if [[ "$value" =~ ^([0-9]+)h ]]; then
+          value="${BASH_REMATCH[1]}"
+        fi
+        ;;
+    esac
+    echo "$value"
+  }
+
+  #######################################
+  # Extract the published value for one attribute. Dispatches between
+  # raw and normalized extraction and normalizes the result.
+  # Globals:
+  #   None
+  # Arguments:
+  #   $1 - smartctl_output: Full smartctl attribute output.
+  #   $2 - attr_id: SMART attribute ID.
+  # Outputs:
+  #   Writes the value to STDOUT.
+  # Returns:
+  #   1 if the value cannot be extracted.
+  #   0 on success.
+  #######################################
+  extract_sensor_value() {
+    local smartctl_output="$1"
+    local attr_id="$2"
+    local value
+
+    case "$attr_id" in
+      # 232 Available_Reservd_Space / 233 Media_Wearout_Indicator: the
+      # raw column is misleading (e.g. Intel reports raw 0 for a healthy
+      # drive); the normalized VALUE column is the metric.
+      232|233)
+        value="$(extract_normalized_value "$smartctl_output" "$attr_id")"
+        ;;
+      *)
+        value="$(extract_raw_value "$smartctl_output" "$attr_id")"
+        ;;
+    esac
+    [[ -n "$value" ]] || return 1
+
+    normalize_raw_value "$attr_id" "$value"
+  }
+
+  #######################################
   # Publish one sensor reading as JSON and mark the sensor available.
   # Globals:
   #   None (uses publish_mqtt / publish_sensor_available from common.sh)
@@ -263,7 +356,7 @@ handle_publish() {
 
     local attr_id raw_value
     for attr_id in ${ATTRIBUTES//,/ }; do
-      if raw_value="$(extract_raw_value "$SMART_OUTPUT" "$attr_id")"; then
+      if raw_value="$(extract_sensor_value "$SMART_OUTPUT" "$attr_id")"; then
         publish_sensor_state "$DRIVE_PATH" "$attr_id" "$raw_value"
         echo "Published ${DRIVE_PATH} attr ${attr_id}: ${raw_value}" >&2
       else

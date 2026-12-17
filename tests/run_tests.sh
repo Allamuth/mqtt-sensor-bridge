@@ -45,13 +45,29 @@ BASE_TOPIC="homeassistant/sensor/host_testhost"
 MOCKS="${SCRIPT_DIR}/mocks"
 
 #######################################
-# First raw token of one attribute from a drive's -A fixture.
-# Mirrors extract_raw_value() in publish_sensors.sh (test oracle).
+# Expected published value for one attribute of a drive fixture.
+# Mirrors extract_sensor_value() in publish_sensors.sh (test oracle):
+# raw column for most attributes, normalized VALUE column for 232/233,
+# and hours-prefix stripping for 9/240.
 #######################################
 raw_of() {
-  local dev="$1" attr="$2"
-  awk -v id="$attr" '$1 == id { if (NF >= 10) { print $10 } exit }' \
-    "$MOCKS/${dev}"_*.txt
+  local dev="$1" attr="$2" raw
+
+  case "$attr" in
+    232|233)
+      raw="$(awk -v id="$attr" '$1 == id { if (NF >= 4) { print $4 } exit }' \
+        "$MOCKS/${dev}"_*.txt)"
+      ;;
+    *)
+      raw="$(awk -v id="$attr" '$1 == id { if (NF >= 10) { print $10 } exit }' \
+        "$MOCKS/${dev}"_*.txt)"
+      ;;
+  esac
+
+  if [[ ( "$attr" == 9 || "$attr" == 240 ) && "$raw" =~ ^([0-9]+)h ]]; then
+    raw="${BASH_REMATCH[1]}"
+  fi
+  echo "$raw"
 }
 
 #######################################
@@ -232,6 +248,30 @@ while IFS='|' read -r _ _ _ _ _ attrs; do
 done < "${TMP_DIR}/drives.cache.pristine"
 [[ "$CONFIG_COUNT" -eq "$EXPECTED_CONFIGS" ]] \
   || fail "expected $EXPECTED_CONFIGS discovery config messages, got $CONFIG_COUNT"
+
+#######################################
+# Assert one discovery config's device_class / unit via jq.
+#######################################
+expect_config() {
+  local topic="$1" check="$2"
+  local config
+  config="$(mosquitto_sub -h localhost -p "$PORT" -t "$topic" -C 1 -W 2 || true)"
+  [[ -n "$config" ]] || fail "no config received for $topic"
+  jq -e "$check" <<< "$config" > /dev/null \
+    || fail "config check failed for $topic: $config"
+}
+
+# ms duration class variant (attr 3 Spin_Up_Time)
+expect_config "${BASE_TOPIC}/sdd_3/config" \
+  '.device_class == "duration" and .unit_of_measurement == "ms"'
+# h duration class variant (attr 9 with h+m+s raw, normalized by publish)
+expect_config "${BASE_TOPIC}/sde_9/config" \
+  '.device_class == "duration" and .unit_of_measurement == "h"'
+# percentage unit, no device class (attr 232, normalized value)
+expect_config "${BASE_TOPIC}/sdc_232/config" \
+  '.device_class == "" and .unit_of_measurement == "%"'
+
+pass "broker: device_class/unit correct for duration and percentage variants"
 
 pass "broker: discovery configs received on a single broker round"
 echo "ALL TESTS PASSED"
