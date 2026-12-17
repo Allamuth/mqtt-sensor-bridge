@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "drives": [
+    {
+      "comment": "Seagate Pipeline HD (pinned to exact drives by serial; remove this entry or use 'model' instead to cover the whole model)",
+      "match": { "serials": ["ZTSTSE001"] },
+      "attributes": {
+        "1":   { "name": "read_error_rate", "source": "raw" },
+        "3":   { "name": "spin_up_time",    "source": "raw", "device_class": "duration", "unit": "ms" },
+        "7":   { "name": "seek_error_rate", "source": "raw" },
+        "195": { "name": "ecc_recovered",   "source": "raw" }
+      }
+    },
+    {
+      "comment": "Seagate IronWolf — matched via Model Family from smartctl -i",
+      "match": { "family": "Seagate IronWolf" },
+      "attributes": {
+        "1":   { "name": "read_error_rate",   "source": "raw" },
+        "3":   { "name": "spin_up_time",      "source": "raw", "device_class": "duration", "unit": "ms" },
+        "7":   { "name": "seek_error_rate",   "source": "raw" },
+        "192": { "name": "emergency_retract", "source": "raw" },
+        "193": { "name": "load_cycle_count",  "source": "raw" },
+        "195": { "name": "ecc_recovered",     "source": "raw" },
+        "240": { "name": "head_flying_hours", "source": "raw", "transform": "hours_prefix", "device_class": "duration", "unit": "h" }
+      }
+    },
+    {
+      "comment": "Kingston A400 240GB — all drives of this model",
+      "match": { "model": "KINGSTON SA400S37240G" },
+      "attributes": {
+        "1":   { "name": "read_error_rate",    "source": "raw" },
+        "181": { "name": "program_fail_count", "source": "raw" },
+        "182": { "name": "erase_fail_count",   "source": "raw" },
+        "187": { "name": "uncorrectable_errors", "source": "raw" },
+        "233": { "name": "flash_writes",       "source": "raw", "unit": "GiB" },
+        "241": { "name": "total_host_writes",  "source": "raw", "transform": "lba_to_bytes", "device_class": "data_size", "unit": "B" },
+        "242": { "name": "total_host_reads",   "source": "raw", "transform": "lba_to_bytes", "device_class": "data_size", "unit": "B" }
+      }
+    },
+    {
+      "comment": "Intel SSD 540s Series 512GB",
+      "match": { "model": "INTEL SSDSC2KW512G8" },
+      "attributes": {
+        "183": { "name": "runtime_bad_block",        "source": "raw" },
+        "184": { "name": "end_to_end_error",         "source": "raw" },
+        "187": { "name": "uncorrectable_errors",     "source": "raw" },
+        "232": { "name": "available_reserved_space", "source": "normalized", "unit": "%" },
+        "233": { "name": "media_wearout_indicator",  "source": "normalized", "unit": "%" },
+        "241": { "name": "total_host_writes",        "source": "raw", "transform": "lba_to_bytes", "device_class": "data_size", "unit": "B" },
+        "242": { "name": "total_host_reads",         "source": "raw", "transform": "lba_to_bytes", "device_class": "data_size", "unit": "B" }
+      }
+    },
+    {
+      "comment": "Western Digital Red 4TB (CMR)",
+      "match": { "model": "WDC WD40EFRX" },
+      "attributes": {
+        "1":   { "name": "read_error_rate",   "source": "raw" },
+        "3":   { "name": "spin_up_time",      "source": "raw", "device_class": "duration", "unit": "ms" },
+        "7":   { "name": "seek_error_rate",   "source": "raw" },
+        "11":  { "name": "calibration_retry", "source": "raw" },
+        "192": { "name": "emergency_retract", "source": "raw" },
+        "193": { "name": "load_cycle_count",  "source": "raw" },
+        "200": { "name": "write_error_rate",  "source": "raw" }
+      }
+    }
+  ]
+}
