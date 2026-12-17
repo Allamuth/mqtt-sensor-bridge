@@ -68,6 +68,21 @@ Because `publish_sensors.sh` depends on the cache written by
 `discover_sensors.sh`, run discovery first (at least once; typically at
 every boot).
 
+## Testing
+
+The repository ships an integration test suite that runs both scripts
+against mocked `smartctl`/`nc`/`mosquitto_pub` and captured (sanitized)
+SMART data from real drives, and validates the resulting MQTT traffic —
+optionally against a temporary real mosquitto broker:
+
+```bash
+tests/run_tests.sh             # recording mode (no broker needed)
+tests/run_tests.sh --broker    # includes a real local mosquitto round
+```
+
+See [tests/README.md](tests/README.md) for the full test list, mock
+behavior and details about the fixture data.
+
 ## Integration
 
 `discover_sensors.sh` runs once at boot, `publish_sensors.sh` on a short
