@@ -1,0 +1,14 @@
+#!/bin/bash
+# tests/bin/mosquitto_pub - Recording stub for integration tests.
+#
+# Records every invocation (arguments joined by spaces) to PUB_LOG.
+# With PUB_PASSTHROUGH=1 it instead forwards to the real mosquitto_pub,
+# so one PATH can serve both test modes:
+#   recording mode:  PUB_LOG=... command under test...
+#   broker mode:     PUB_PASSTHROUGH=1 ...
+if [[ "${PUB_PASSTHROUGH:-0}" == "1" ]]; then
+  exec /usr/bin/mosquitto_pub "$@"
+fi
+
+: "${PUB_LOG:?PUB_LOG must be set (or PUB_PASSTHROUGH=1)}"
+printf '%s\n' "$*" >> "$PUB_LOG"

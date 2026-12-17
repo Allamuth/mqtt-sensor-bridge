@@ -1,0 +1,4 @@
+#!/bin/bash
+# tests/bin/nc - Mock nc for integration tests.
+# Always reports the broker as reachable unless MOCK_NC_EXIT is set.
+exit "${MOCK_NC_EXIT:-0}"
