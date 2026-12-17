@@ -72,6 +72,8 @@ All mocks live in `tests/bin` and are put first in `PATH` by the runner.
 | `PUB_LOG` | runner | Destination of the recording stub. Unset + no passthrough = hard error (no stray writes). |
 | `PUB_PASSTHROUGH=1` | runner (Phase 3) | Makes the recording stub `exec` the real `/usr/bin/mosquitto_pub`, so broker mode uses the same `PATH` without un-mocking `smartctl`. |
 | `MOCK_NC_EXIT` | test cases | Force the broker check to fail. |
+| `TEST_MQTT_PORT` | user | Port for the temporary Phase 3 broker (default 18884). Set when the default port is occupied. |
+| `TEST_BASE_TOPIC` | user | Base topic used for all test publications (default `homeassistant/sensor/host_testhost`). Set to isolate runs from each other. |
 
 ## Fixture data (`tests/mocks`)
 

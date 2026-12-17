@@ -41,7 +41,8 @@ export MOCKS_DIR="${SCRIPT_DIR}/mocks"
 export PUB_LOG
 export SENSORS_DEV_DIR="$DEV_DIR"
 
-BASE_TOPIC="homeassistant/sensor/host_testhost"
+BASE_TOPIC="${TEST_BASE_TOPIC:-homeassistant/sensor/host_testhost}"
+TEST_MQTT_PORT="${TEST_MQTT_PORT:-18884}"
 MOCKS="${SCRIPT_DIR}/mocks"
 
 #######################################
@@ -200,7 +201,7 @@ fi
 
 echo "=== Phase 3: end-to-end against local mosquitto ==="
 
-PORT=18884
+PORT="$TEST_MQTT_PORT"
 mosquitto -p "$PORT" > "${TMP_DIR}/mosquitto.log" 2>&1 &
 BROKER_PID=$!
 sleep 0.5
