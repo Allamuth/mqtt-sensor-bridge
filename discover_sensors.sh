@@ -267,11 +267,13 @@ handle_drives() {
   #   CURRENT_DRIVES - Array containing all detected drive paths.
   #######################################
   discover_drives() {
+    # SENSORS_DEV_DIR allows tests to point discovery at a fixture
+    # directory instead of /dev.
     mapfile -t CURRENT_DRIVES < <(
-      find /dev -maxdepth 1 \
+      find "${SENSORS_DEV_DIR:-/dev}" -maxdepth 1 \
         \( -name 'sd[a-z]' -o -name 'nvme[0-9]n[0-9]' \
         -o -name 'hd[a-z]' -o -name 'vd[a-z]' \) \
-        2>/dev/null | sed 's|/dev/||' | sort)
+        2>/dev/null | sed "s|${SENSORS_DEV_DIR:-/dev}/||" | sort)
     # Check if any drives were found
     if [[ ${#CURRENT_DRIVES[@]} -eq 0 ]]; then
       echo "No drives found." >&2
@@ -480,7 +482,7 @@ handle_drives() {
     # Find new drives (in current, but not in cached)
     for drive in "${!current_drives_map[@]}"; do
       # Search for uncached drives and write to new_drives
-      [[ -z "${cached_drives_map[$drive]}" ]] && new_drives+=("$drive")
+      [[ -z "${cached_drives_map[$drive]:-}" ]] && new_drives+=("$drive")
     done
 
     if [[ ${#new_drives[*]} -gt 0 ]]; then
@@ -491,7 +493,7 @@ handle_drives() {
 
     # Find missing drives (in cached, not in current)
     for drive in "${!cached_drives_map[@]}"; do
-      [[ -z "${current_drives_map[$drive]}" ]] && missing_drives+=("$drive")
+      [[ -z "${current_drives_map[$drive]:-}" ]] && missing_drives+=("$drive")
     done
 
     if [[ ${#missing_drives[@]} -gt 0 ]]; then
@@ -507,15 +509,15 @@ handle_drives() {
     # Find changed drives (in both, but different records)
     for drive in "${!cached_drives_map[@]}"; do
       # Drive already exists in cached_drives_map and records differ
-      [[ -n "${cached_drives_map[$drive]}" && "${current_drives_map[$drive]}" \
-        != "${cached_drives_map[$drive]}" ]] && changed_drives+=("$drive")
+      [[ -n "${cached_drives_map[$drive]:-}" && "${current_drives_map[$drive]:-}" \
+        != "${cached_drives_map[$drive]:-}" ]] && changed_drives+=("$drive")
     done
 
     # Detect missing attributes for existing drives
     # Global: drive_path -> "attr_id1 attr_id2..."
     declare -g -A MISSING_ATTRS_BY_DRIVE=()
     for drive in "${!current_drives_map[@]}"; do
-      if [[ -n "${cached_drives_map[$drive]}" ]]; then
+      if [[ -n "${cached_drives_map[$drive]:-}" ]]; then
 
         # extract needed fields from maps
         IFS='|' read -r _ _ _ _ _ current_attributes <<< \
@@ -591,7 +593,6 @@ handle_drives() {
         # Create different topics needed for state, availability and config
         local state_topic="${MQTT_DISCOVERY_BASE_TOPIC}/${drive_path}_${attr_id}/state"
         local avail_topic="${MQTT_DISCOVERY_BASE_TOPIC}/${drive_path}_${attr_id}/available"
-        local config_topic="${MQTT_DISCOVERY_BASE_TOPIC}/${drive_path}_${attr_id}/config"
 
         # Look up device class and unit from mappings
         local device_class="${ATTRS_CLASS_MAP[$attr_id]:-}"
@@ -624,7 +625,9 @@ handle_drives() {
               serial: $serial_number
             }
           }')
-        publish_discovery "$config_topic" "$message"
+        # Publish config as suffix relative to the base topic; the
+        # state/availability topics inside the JSON payload stay absolute.
+        publish_discovery "/${drive_path}_${attr_id}/config" "$message"
       done
     done
   }
@@ -649,18 +652,16 @@ handle_drives() {
       IFS='|' read -r drive_path _ _ _ _ attributes <<< "$drive"
 
       for attr_id in ${attributes//,/ }; do
-        local avail_topic="${MQTT_DISCOVERY_BASE_TOPIC}/${drive_path}_${attr_id}/available"
-        publish_sensor_unavailable "$avail_topic"
-        echo "${avail_topic} not available"
+        publish_sensor_unavailable "/${drive_path}_${attr_id}/available"
+        echo "${drive_path}_${attr_id} not available"
       done
     done
 
     # Handle missing attributes on existing drives
     for drive_path in "${!MISSING_ATTRS_BY_DRIVE[@]}"; do
       for attr_id in ${MISSING_ATTRS_BY_DRIVE[$drive_path]}; do
-        local avail_topic="${MQTT_DISCOVERY_BASE_TOPIC}/${drive_path}_${attr_id}/available"
-        publish_sensor_unavailable "$avail_topic"
-        echo "${avail_topic} not available"
+        publish_sensor_unavailable "/${drive_path}_${attr_id}/available"
+        echo "${drive_path}_${attr_id} not available"
       done
     done
   }
