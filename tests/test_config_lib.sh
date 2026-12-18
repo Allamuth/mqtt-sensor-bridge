@@ -134,6 +134,26 @@ REPO="$REPO" SENSOR_TRANSFORMS_FILE="$T/does-not-exist.sh" bash -c '
 grep -q "not found" "$T/e29" || fail "wrong error: $(cat "$T/e29")"
 echo "PASS: missing transforms file rejected"
 
+# 9c. sector_size entry checks (2.5)
+cat > "$T/ss_ok.json" <<'EOF'
+{ "version": 1, "drives": [ { "match": { "model": "m" }, "sector_size": 512,
+  "attributes": { "241": { "source": "raw", "transform": "lba_to_bytes" } } } ] }
+EOF
+validate_sensor_config "$T/ss_ok.json" 2>"$T/e30" || fail "valid sector_size rejected: $(cat "$T/e30")"
+echo "PASS: valid sector_size accepted"
+
+for bad in 0 -512 '"512"' 512.5 true; do
+  cat > "$T/ss_bad.json" <<EOF
+{ "version": 1, "drives": [ { "match": { "model": "m" }, "sector_size": $bad,
+  "attributes": { "241": { "source": "raw" } } } ] }
+EOF
+  validate_sensor_config "$T/ss_bad.json" 2>"$T/e31" \
+    && fail "invalid sector_size accepted: $bad"
+  grep -q "sector_size: must be a positive integer" "$T/e31" \
+    || fail "wrong error for $bad: $(cat "$T/e31")"
+done
+echo "PASS: invalid sector_size values rejected"
+
 echo '{"version":1,"drives":[{"match":{"model":"m"},"attributes":{"231":{"source":"banana"}}}]}' > "$T/badsource.json"
 validate_sensor_config "$T/badsource.json" 2>"$T/e16" && fail "bad source accepted"
 grep -q ".source: must be raw or normalized" "$T/e16" || fail "wrong error: $(cat "$T/e16")"
@@ -214,8 +234,8 @@ cat > "$T/sel.json" <<'EOF'
     "attributes": { "10": { "name": "serial-attr" } } } ] }
 EOF
 SENSOR_CONFIG_JSON="$(jq -c . "$T/sel.json")"
-check "serial beats model" "$(run_match S1 M1 F1)" $'10\traw\t\t\t\tserial-attr'
-check "serial beats model (unknown serial)" "$(run_match XX M1 F1)" $'9\traw\t\t\t\tmodel-attr'
+check "serial beats model" "$(run_match S1 M1 F1)" $'10\traw\t\t\t\tserial-attr\t'
+check "serial beats model (unknown serial)" "$(run_match XX M1 F1)" $'9\traw\t\t\t\tmodel-attr\t'
 
 # model beats family
 cat > "$T/sel2.json" <<'EOF'
@@ -226,8 +246,8 @@ cat > "$T/sel2.json" <<'EOF'
     "attributes": { "12": { "name": "model-attr2" } } } ] }
 EOF
 SENSOR_CONFIG_JSON="$(jq -c . "$T/sel2.json")"
-check "model beats family" "$(run_match S1 M1 F1)" $'12\traw\t\t\t\tmodel-attr2'
-check "family wins alone" "$(run_match S1 XX F1)" $'11\traw\t\t\t\tfamily-attr'
+check "model beats family" "$(run_match S1 M1 F1)" $'12\traw\t\t\t\tmodel-attr2\t'
+check "family wins alone" "$(run_match S1 XX F1)" $'11\traw\t\t\t\tfamily-attr\t'
 
 # list is OR
 cat > "$T/sel3.json" <<'EOF'
@@ -236,7 +256,7 @@ cat > "$T/sel3.json" <<'EOF'
     "attributes": { "13": { "name": "list-attr" } } } ] }
 EOF
 SENSOR_CONFIG_JSON="$(jq -c . "$T/sel3.json")"
-check "serial list OR match" "$(run_match B2 M F)" $'13\traw\t\t\t\tlist-attr'
+check "serial list OR match" "$(run_match B2 M F)" $'13\traw\t\t\t\tlist-attr\t'
 check "serial list OR no match" "$(run_match C3 M F)" ""
 
 # conjunction across keys
@@ -246,19 +266,20 @@ cat > "$T/sel4.json" <<'EOF'
     "attributes": { "14": { "name": "and-attr" } } } ] }
 EOF
 SENSOR_CONFIG_JSON="$(jq -c . "$T/sel4.json")"
-check "keys are ANDed (both present)" "$(run_match S1 M1 F)" $'14\traw\t\t\t\tand-attr'
+check "keys are ANDed (both present)" "$(run_match S1 M1 F)" $'14\traw\t\t\t\tand-attr\t'
 check "keys are ANDed (one missing)" "$(run_match S1 OTHER F)" ""
 
 # full-field TSV: every column populated
 cat > "$T/full.json" <<'EOF'
 { "version": 1, "drives": [
   { "comment": "intel", "match": { "model": "SSDSC2KW512G8" },
+    "sector_size": 512,
     "attributes": { "232": { "name": "available_reserved_space",
       "source": "normalized", "device_class": "data_size", "unit": "%" } } } ] }
 EOF
 SENSOR_CONFIG_JSON="$(jq -c . "$T/full.json")"
 check "full-field TSV" "$(run_match S SSDSC2KW512G8 F)" \
-  $'232\tnormalized\t\tdata_size\t%\tavailable_reserved_space'
+  $'232\tnormalized\t\tdata_size\t%\tavailable_reserved_space\t512'
 
 # ambiguity: two serial entries, first wins, warning names both comments
 cat > "$T/amb.json" <<'EOF'
@@ -269,7 +290,7 @@ cat > "$T/amb.json" <<'EOF'
     "attributes": { "21": { "name": "second-attr" } } } ] }
 EOF
 SENSOR_CONFIG_JSON="$(jq -c . "$T/amb.json")"
-check "ambiguity: first wins" "$(run_match S1 M F)" $'20\traw\t\t\t\tfirst-attr'
+check "ambiguity: first wins" "$(run_match S1 M F)" $'20\traw\t\t\t\tfirst-attr\t'
 grep -q "2 config entries match" "$T/merr" || fail "ambiguity warning missing: $(cat "$T/merr")"
 { grep -q "first" "$T/merr" && grep -q "second" "$T/merr"; } || fail "warning lacks comments"
 echo "PASS: ambiguity warning names competitors"

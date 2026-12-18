@@ -51,17 +51,21 @@ MOCKS="${SCRIPT_DIR}/mocks"
 #######################################
 # Expected published value for one attribute spec of a drive fixture.
 # Mirrors extract_sensor_value() in publish_sensors.sh (test oracle):
-# raw or normalized column by spec source, built-in hours stripping
-# only for bare 9/240, transform functions applied (identity stubs
-# until 2.5).
+# raw or normalized column by spec source; bare 9/240 get the built-in
+# hours stripping; config transforms are applied for real
+# (hours_prefix strips at 'h', lba_to_bytes multiplies by the
+# sector_size from the config entry - 512 for all fixtures).
 #######################################
+LBA_SECTOR=512
+
 raw_of() {
-  local dev="$1" spec="$2" raw id source
+  local dev="$1" spec="$2" raw id source transform
   id="${spec%%:*}"
+  source="raw"
+  transform=""
   if [[ "$spec" == *:* ]]; then
     source="$(cut -d: -f2 <<< "$spec")"
-  else
-    source="raw"
+    transform="$(cut -d: -f3 <<< "$spec")"
   fi
 
   case "$source" in
@@ -75,9 +79,25 @@ raw_of() {
       ;;
   esac
 
-  if [[ "$spec" != *:* && ( "$id" == 9 || "$id" == 240 ) \
-    && "$raw" =~ ^([0-9]+)h ]]; then
-    raw="${BASH_REMATCH[1]}"
+  if [[ "$spec" != *:* ]]; then
+    # Generic path: built-in hours normalization for 9/240.
+    if [[ ( "$id" == 9 || "$id" == 240 ) && "$raw" =~ ^([0-9]+)h ]]; then
+      raw="${BASH_REMATCH[1]}"
+    fi
+  else
+    # Config path: real transform functions.
+    case "$transform" in
+      hours_prefix)
+        if [[ "$raw" =~ ^([0-9]+)h ]]; then
+          raw="${BASH_REMATCH[1]}"
+        else
+          raw=""
+        fi
+        ;;
+      lba_to_bytes)
+        raw=$(( raw * LBA_SECTOR ))
+        ;;
+    esac
   fi
   echo "$raw"
 }
@@ -114,13 +134,19 @@ declare -A EXPECTED_ATTRS=(
   [sde]="1:raw,3:raw,4,5,7:raw,9,10,12,191,192:raw,193:raw,194,195:raw,197,198,199,240:raw:hours_prefix"
 )
 
-while IFS='|' read -r drive _ _ _ drive_type attrs; do
+while IFS='|' read -r drive _ _ _ drive_type attrs sector_size; do
   [[ -v "EXPECTED_ATTRS[$drive]" ]] || fail "unexpected drive in cache: $drive"
   [[ "$attrs" == "${EXPECTED_ATTRS[$drive]}" ]] \
     || fail "attr set mismatch for $drive:
   expected: ${EXPECTED_ATTRS[$drive]}
   actual:   $attrs"
   [[ -n "$drive_type" ]] || fail "empty drive type for $drive"
+  case "$drive" in
+    sdb|sdc) [[ "$sector_size" == "512" ]] \
+      || fail "expected sector_size 512 for $drive, got '$sector_size'" ;;
+    *) [[ -z "$sector_size" ]] \
+      || fail "expected empty sector_size for $drive, got '$sector_size'" ;;
+  esac
 done < "$CACHE_FILE"
 pass "discover: cache contains 5 drives with expected attribute sets"
 
@@ -152,7 +178,7 @@ online_count=0
 offline_count=0
 non_numeric=""
 
-while IFS='|' read -r drive _ _ _ _ attrs; do
+while IFS='|' read -r drive _ _ _ _ attrs _; do
   for spec in ${attrs//,/ }; do
     attr="${spec%%:*}"
     avail_topic="${BASE_TOPIC}/${drive}_${attr}/available"
