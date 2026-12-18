@@ -91,14 +91,15 @@ CACHE_FILE="${CACHE_DIR}/drives.cache"
 [[ -f "$CACHE_FILE" ]] || fail "drives.cache was not created"
 [[ "$(wc -l < "$CACHE_FILE")" -eq 5 ]] || fail "expected 5 cached drives, got $(wc -l < "$CACHE_FILE")"
 
-# Expected attribute sets per drive (computed from the attribute tables
-# in discover_sensors.sh and the fixtures).
+# Expected attribute sets per drive (computed from the generic attribute
+# table in discover_sensors.sh and the fixtures; 190 is dropped when 194
+# is present).
 declare -A EXPECTED_ATTRS=(
-  [sda]="1,3,4,5,7,9,10,12,194,195,197,198,199"
-  [sdb]="1,9,12,181,182,187,194,233,241,242"
-  [sdc]="5,9,12,183,184,187,232,233,241,242"
-  [sdd]="1,3,4,5,7,9,10,11,12,192,193,194,197,198,199,200"
-  [sde]="1,3,4,5,7,9,10,12,191,192,193,194,195,197,198,199,240,241,242"
+  [sda]="4,5,9,10,12,194,197,198,199"
+  [sdb]="9,12,194,199"
+  [sdc]="5,9,12,190,199"
+  [sdd]="4,5,9,10,12,194,197,198,199"
+  [sde]="4,5,9,10,12,191,194,197,198,199"
 )
 
 while IFS='|' read -r drive _ _ _ drive_type attrs; do
@@ -262,17 +263,14 @@ expect_config() {
     || fail "config check failed for $topic: $config"
 }
 
-# ms duration class variant (attr 3 Spin_Up_Time)
-expect_config "${BASE_TOPIC}/sdd_3/config" \
-  '.device_class == "duration" and .unit_of_measurement == "ms"'
 # h duration class variant (attr 9 with h+m+s raw, normalized by publish)
 expect_config "${BASE_TOPIC}/sde_9/config" \
   '.device_class == "duration" and .unit_of_measurement == "h"'
-# percentage unit, no device class (attr 232, normalized value)
-expect_config "${BASE_TOPIC}/sdc_232/config" \
-  '.device_class == "" and .unit_of_measurement == "%"'
+# temperature class (attr 190, the non-194 temperature variant on sdc)
+expect_config "${BASE_TOPIC}/sdc_190/config" \
+  '.device_class == "temperature" and .unit_of_measurement == "°C"'
 
-pass "broker: device_class/unit correct for duration and percentage variants"
+pass "broker: device_class/unit correct for duration and temperature variants"
 
 pass "broker: discovery configs received on a single broker round"
 echo "ALL TESTS PASSED"

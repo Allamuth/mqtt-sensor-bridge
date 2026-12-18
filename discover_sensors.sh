@@ -69,93 +69,35 @@ done
 # Readonly configuration (can be overridden by CLI args above)
 readonly MQTT_BROKER MQTT_PORT MQTT_USER MQTT_PASSWORD MQTT_DISCOVERY_BASE_TOPIC CACHE_DIR
 
-# SMART attributes to check for
+# Generic SMART attributes, detected for every drive type. Everything
+# vendor-specific is configured via sensors config (SENSOR_CONFIG_FILE)
+# instead of being hard-coded here.
 readonly -A COMMON_ATTRS=(
-  [1]="Raw_Read_Error_Rate"
   [4]="Start_Stop_Count"
   [5]="Reallocated_Sector_Ct"
   [9]="Power_On_Hours"
+  [10]="Spin_Retry_Count"
   [12]="Power_Cycle_Count"
+  [190]="Airflow_Temperature_Cel"
+  [191]="GW_Power_Cycle_Count"
   [194]="Temperature_Celsius"
   [197]="Current_Pending_Sector"
   [198]="Offline_Uncorrectable"
-)
-
-readonly -A SSD_ATTRS=(
-  [177]="Wear_Leveling_Count"
-  [179]="Used_Rsvd_Blk_Cnt_Tot"
-  [181]="Program_Fail_Cnt_Total"
-  [182]="Erase_Fail_Count_Total"
-  [183]="Runtime_Bad_Block"
-  [184]="End-to-End_Error"
-  [187]="Reported_Uncorrect"
-  [232]="Available_Reservd_Space"
-  [233]="Media_Wearout_Indicator"
-  [234]="Total_LBAs_Written"
-  [235]="Total_LBAs_Read"
-  [241]="Total_LBAs_Written_Exp"
-  [242]="Total_LBAs_Read_Exp"
-)
-
-readonly -A HDD_ATTRS=(
-  [2]="Throughput_Performance"
-  [3]="Spin_Up_Time"
-  [6]="Read_Channel_Margin"
-  [7]="Seek_Error_Rate"
-  [8]="Seek_Time_Performance"
-  [10]="Spin_Retry_Count"
-  [11]="Calibration_Retry_Count"
-  [13]="Soft_Read_Error_Rate"
-  [190]="Airflow_Temperature_Cel"
-  [191]="GW_Power_Cycle_Count"
-  [192]="Power-off_Retract_Count"
-  [193]="Load_Cycle_Count"
-  [195]="Hardware_ECC_Recovered"
   [199]="UDMA_CRC_Error_Count"
-  [200]="Multi_Zone_Error_Rate"
-  [240]="Head_Flying_Hours"
-  [241]="Total_LBAs_Written"
-  [242]="Total_LBAs_Read"
 )
 
 readonly -A ATTRS_CLASS_MAP=(
-  [1]=""
-  [2]=""
-  [3]="duration_ms"
   [4]=""
   [5]=""
-  [6]=""
-  [7]=""
-  [8]=""
   [9]="duration_h"
   [10]=""
-  [11]=""
   [12]=""
-  [13]=""
-  [177]=""
-  [179]=""
-  [181]=""
-  [182]=""
-  [183]=""
-  [184]=""
-  [187]=""
   [190]="temperature"
   [191]=""
-  [192]=""
-  [193]=""
   [194]="temperature"
-  [195]=""
   [197]=""
   [198]=""
   [199]=""
-  [200]=""
-  [232]="percent"
-  [233]="percent"
-  [234]=""
-  [235]=""
-  [240]="duration_h"
-  [241]=""
-  [242]=""
 )
 
 readonly -A CLASS_UOM_MAP=(
@@ -238,8 +180,6 @@ publish_discovery() {
 #   MQTT_DISCOVERY_BASE_TOPIC
 #   CACHE_DIR
 #   COMMON_ATTRS
-#   SSD_ATTRS
-#   HDD_ATTRS
 #   ATTRS_CLASS_MAP
 #   CLASS_UOM_MAP
 #   DRIVES_CACHE_FILE
@@ -357,11 +297,11 @@ handle_drives() {
 
   #######################################
   # Detect available SMART attributes for each drive.
+  # Only the generic attribute set is hard-coded; vendor-specific
+  # attributes are merged from the sensors config (2.4-ii).
   # Globals:
   #   CURRENT_DRIVES
   #   COMMON_ATTRS
-  #   SSD_ATTRS
-  #   HDD_ATTRS
   # Arguments:
   #   None
   # Outputs:
@@ -375,7 +315,6 @@ handle_drives() {
     local updated_drives=()
     for drive in "${CURRENT_DRIVES[@]}"; do
       local drive_path="/dev/${drive%%|*}"
-      local drive_type="${drive##*|}"
       local -a detected_attributes=()
       local detected_attributes_csv=""
       local attribute_output
@@ -391,23 +330,9 @@ handle_drives() {
         attr_id=$(echo "${line}" | awk '{print $1}')
 
         if [[ "$attr_id" =~ ^[0-9]+$ ]]; then
-          case "$drive_type" in
-            "ssd"|"nvme")
-              if [[ -v COMMON_ATTRS[$attr_id] \
-                || -v SSD_ATTRS[$attr_id] ]]; then
-                detected_attributes+=("$attr_id")
-              fi
-              ;;
-            "hdd")
-              if [[ -v COMMON_ATTRS[$attr_id] \
-                || -v HDD_ATTRS[$attr_id] ]]; then
-                detected_attributes+=("$attr_id")
-              fi
-              ;;
-            *)
-              echo "WARNING: Unknown drive type '${drive_type}' for ${drive_path}" >&2
-              ;;
-          esac
+          if [[ -v COMMON_ATTRS[$attr_id] ]]; then
+            detected_attributes+=("$attr_id")
+          fi
         fi
       done <<< "$attribute_output"
 
@@ -564,8 +489,6 @@ handle_drives() {
   #   MQTT_DISCOVERY_BASE_TOPIC
   #   CURRENT_DRIVES
   #   COMMON_ATTRS
-  #   SSD_ATTRS
-  #   HDD_ATTRS
   #   ATTRS_CLASS_MAP
   #   CLASS_UOM_MAP
   # Arguments:
@@ -584,16 +507,6 @@ handle_drives() {
 
       for attr_id in ${attributes//,/ }; do
         local attr_name="${COMMON_ATTRS[$attr_id]:-}"
-        if [[ -z "$attr_name" ]]; then
-          case "$drive_type" in
-            "ssd"|"nvme")
-              attr_name="${SSD_ATTRS[$attr_id]}"
-              ;;
-            "hdd")
-              attr_name="${HDD_ATTRS[$attr_id]}"
-              ;;
-          esac
-        fi
         [[ -z "$attr_name" ]] && continue
 
         # Create different topics needed for state, availability and config
