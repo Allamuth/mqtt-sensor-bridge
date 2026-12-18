@@ -40,32 +40,43 @@ export PATH="${SCRIPT_DIR}/bin:${PATH}"
 export MOCKS_DIR="${SCRIPT_DIR}/mocks"
 export PUB_LOG
 export SENSORS_DEV_DIR="$DEV_DIR"
+# Discovery merges config attributes; the example config covers all
+# five fixture drives.
+export SENSOR_CONFIG_FILE="${ROOT_DIR}/config/sensors_config.example.json"
 
 BASE_TOPIC="${TEST_BASE_TOPIC:-homeassistant/sensor/host_testhost}"
 TEST_MQTT_PORT="${TEST_MQTT_PORT:-18884}"
 MOCKS="${SCRIPT_DIR}/mocks"
 
 #######################################
-# Expected published value for one attribute of a drive fixture.
+# Expected published value for one attribute spec of a drive fixture.
 # Mirrors extract_sensor_value() in publish_sensors.sh (test oracle):
-# raw column for most attributes, normalized VALUE column for 232/233,
-# and hours-prefix stripping for 9/240.
+# raw or normalized column by spec source, built-in hours stripping
+# only for bare 9/240, transform functions applied (identity stubs
+# until 2.5).
 #######################################
 raw_of() {
-  local dev="$1" attr="$2" raw
+  local dev="$1" spec="$2" raw id source
+  id="${spec%%:*}"
+  if [[ "$spec" == *:* ]]; then
+    source="$(cut -d: -f2 <<< "$spec")"
+  else
+    source="raw"
+  fi
 
-  case "$attr" in
-    232|233)
-      raw="$(awk -v id="$attr" '$1 == id { if (NF >= 4) { print $4 } exit }' \
+  case "$source" in
+    normalized)
+      raw="$(awk -v id="$id" '$1 == id { if (NF >= 4) { print $4 } exit }' \
         "$MOCKS/${dev}"_*.txt)"
       ;;
     *)
-      raw="$(awk -v id="$attr" '$1 == id { if (NF >= 10) { print $10 } exit }' \
+      raw="$(awk -v id="$id" '$1 == id { if (NF >= 10) { print $10 } exit }' \
         "$MOCKS/${dev}"_*.txt)"
       ;;
   esac
 
-  if [[ ( "$attr" == 9 || "$attr" == 240 ) && "$raw" =~ ^([0-9]+)h ]]; then
+  if [[ "$spec" != *:* && ( "$id" == 9 || "$id" == 240 ) \
+    && "$raw" =~ ^([0-9]+)h ]]; then
     raw="${BASH_REMATCH[1]}"
   fi
   echo "$raw"
@@ -91,15 +102,16 @@ CACHE_FILE="${CACHE_DIR}/drives.cache"
 [[ -f "$CACHE_FILE" ]] || fail "drives.cache was not created"
 [[ "$(wc -l < "$CACHE_FILE")" -eq 5 ]] || fail "expected 5 cached drives, got $(wc -l < "$CACHE_FILE")"
 
-# Expected attribute sets per drive (computed from the generic attribute
-# table in discover_sensors.sh and the fixtures; 190 is dropped when 194
-# is present).
+# Expected attribute spec sets per drive: generic ids (bare) merged with
+# the example config's attributes (id:source[:transform] specs),
+# intersected with what each fixture reports; 190 dropped when 194
+# present. Spec list sorted by attribute id.
 declare -A EXPECTED_ATTRS=(
-  [sda]="4,5,9,10,12,194,197,198,199"
-  [sdb]="9,12,194,199"
-  [sdc]="5,9,12,190,199"
-  [sdd]="4,5,9,10,12,194,197,198,199"
-  [sde]="4,5,9,10,12,191,194,197,198,199"
+  [sda]="1:raw,3:raw,4,5,7:raw,9,10,12,194,195:raw,197,198,199"
+  [sdb]="1:raw,9,12,181:raw,182:raw,187:raw,194,199,233:raw,241:raw:lba_to_bytes,242:raw:lba_to_bytes"
+  [sdc]="5,9,12,183:raw,184:raw,187:raw,190,199,232:normalized,233:normalized,241:raw:lba_to_bytes,242:raw:lba_to_bytes"
+  [sdd]="1:raw,3:raw,4,5,7:raw,9,10,11:raw,12,192:raw,193:raw,194,197,198,199,200:raw"
+  [sde]="1:raw,3:raw,4,5,7:raw,9,10,12,191,192:raw,193:raw,194,195:raw,197,198,199,240:raw:hours_prefix"
 )
 
 while IFS='|' read -r drive _ _ _ drive_type attrs; do
@@ -141,7 +153,8 @@ offline_count=0
 non_numeric=""
 
 while IFS='|' read -r drive _ _ _ _ attrs; do
-  for attr in ${attrs//,/ }; do
+  for spec in ${attrs//,/ }; do
+    attr="${spec%%:*}"
     avail_topic="${BASE_TOPIC}/${drive}_${attr}/available"
     if [[ "$drive" == "sdz" || ( "$drive" == "sdd" && "$attr" == "177" ) ]]; then
       expect_message "-h localhost -p 1883 -t ${avail_topic} -m offline -q 1 -r"
@@ -149,7 +162,7 @@ while IFS='|' read -r drive _ _ _ _ attrs; do
       continue
     fi
 
-    raw="$(raw_of "$drive" "$attr")"
+    raw="$(raw_of "$drive" "$spec")"
     [[ -n "$raw" ]] || fail "no raw value found for $drive attr $attr"
 
     state_topic="${BASE_TOPIC}/${drive}_${attr}/state"
@@ -269,6 +282,18 @@ expect_config "${BASE_TOPIC}/sde_9/config" \
 # temperature class (attr 190, the non-194 temperature variant on sdc)
 expect_config "${BASE_TOPIC}/sdc_190/config" \
   '.device_class == "temperature" and .unit_of_measurement == "°C"'
+# config-driven: ms duration class variant (attr 3 Spin_Up_Time, WD Red)
+expect_config "${BASE_TOPIC}/sdd_3/config" \
+  '.device_class == "duration" and .unit_of_measurement == "ms"'
+# config-driven: percentage unit, no device class (Intel 232)
+expect_config "${BASE_TOPIC}/sdc_232/config" \
+  '.device_class == "" and .unit_of_measurement == "%"'
+# config-driven: data_size class with bytes unit (Kingston 241)
+expect_config "${BASE_TOPIC}/sdb_241/config" \
+  '.device_class == "data_size" and .unit_of_measurement == "B"'
+# config-driven: hours transform on 240 (IronWolf)
+expect_config "${BASE_TOPIC}/sde_240/config" \
+  '.device_class == "duration" and .unit_of_measurement == "h"'
 
 pass "broker: device_class/unit correct for duration and temperature variants"
 
