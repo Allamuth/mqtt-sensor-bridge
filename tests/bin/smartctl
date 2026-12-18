@@ -17,8 +17,8 @@ if [[ -n "$failed_file" ]]; then
 fi
 
 case "$1" in
-  -A) pattern="${dev}"_*.txt ;;
-  -i) pattern="${dev}"_*.info ;;
+  -A) pattern="${dev}_*.txt" ;;
+  -i) pattern="${dev}_*.info" ;;
   *)
     echo "mock smartctl: unsupported arguments: $*" >&2
     exit 2
