@@ -38,6 +38,10 @@ validate_config_root_checks() {
     . as $r
     | ( if (($r|type) == "object") then empty
         else "root: config must be a JSON object" end ),
+      ( select(($r|type) == "object")
+        | $r | keys[] as $k
+        | if $k == "version" or $k == "drives" then empty
+          else "root: unknown key \"\($k)\" (allowed: version, drives)" end ),
       ( if (($r.version? // null) == 1) then empty
         else "root: version must be 1 (found \($r.version? // "missing"))" end ),
       ( if (($r.drives? // null) | type) == "array" then empty
@@ -46,7 +50,7 @@ validate_config_root_checks() {
 }
 
 #######################################
-# Validation chunk: per-entry checks (currently sector_size).
+# Validation chunk: per-entry checks (unknown entry keys, sector_size).
 # Emits one error string per problem on STDOUT (empty output = valid).
 # Arguments:
 #   $1 - path to the config file
@@ -59,7 +63,14 @@ validate_config_entry_checks() {
     . as $r
     | ($r.drives? // null) | select(type == "array") | to_entries[] as $e
     | ("drives[\($e.key)]") as $w
-    | ( if (($e.value.sector_size? // null) == null) then empty
+    | ( select(($e.value|type) == "object")
+        | $e.value | keys[] as $k
+        | if $k == "comment" or $k == "match" or $k == "sector_size"
+            or $k == "attributes"
+          then empty
+          else "\($w): unknown key \"\($k)\" (allowed: comment, match, sector_size, attributes)"
+          end ),
+      ( if (($e.value.sector_size? // null) == null) then empty
         elif (($e.value.sector_size? | type) == "number"
               and ($e.value.sector_size? | floor) == $e.value.sector_size?
               and $e.value.sector_size? > 0) then empty
@@ -138,6 +149,13 @@ validate_config_attributes_checks() {
             else "\($aw): attribute id must be numeric" end ),
           ( if (($a.value|type) == "object") then empty
             else "\($aw): must be an object" end ),
+          ( select(($a.value|type) == "object")
+            | $a.value | keys[] as $k
+            | if $k == "name" or $k == "source" or $k == "transform"
+                or $k == "device_class" or $k == "unit"
+              then empty
+              else "\($aw): unknown key \"\($k)\" (allowed: name, source, transform, device_class, unit)"
+              end ),
           ( select(($a.value|type) == "object")
             | if (($a.value.source? // "raw") == "raw"
                   or ($a.value.source? // "raw") == "normalized")

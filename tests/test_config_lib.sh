@@ -154,6 +154,37 @@ EOF
 done
 echo "PASS: invalid sector_size values rejected"
 
+# 9d. unknown-key checks at root, entry and attribute level (2.6)
+cat > "$T/uk_root.json" <<'EOF'
+{ "version": 1, "extraneous": true, "drives": [ { "match": { "model": "m" },
+  "attributes": { "5": {} } } ] }
+EOF
+validate_sensor_config "$T/uk_root.json" 2>"$T/e32" \
+  && fail "unknown root key accepted"
+grep -q 'root: unknown key "extraneous" (allowed: version, drives)' "$T/e32" \
+  || fail "wrong error: $(cat "$T/e32")"
+echo "PASS: unknown root key rejected"
+
+cat > "$T/uk_entry.json" <<'EOF'
+{ "version": 1, "drives": [ { "match": { "model": "m" }, "sector": 512,
+  "attributes": { "5": {} } } ] }
+EOF
+validate_sensor_config "$T/uk_entry.json" 2>"$T/e33" \
+  && fail "unknown entry key accepted"
+grep -q 'drives\[0\]: unknown key "sector" (allowed: comment, match, sector_size, attributes)' "$T/e33" \
+  || fail "wrong error: $(cat "$T/e33")"
+echo "PASS: unknown entry key rejected"
+
+cat > "$T/uk_attr.json" <<'EOF'
+{ "version": 1, "drives": [ { "match": { "model": "m" },
+  "attributes": { "5": { "source": "raw", "uom": "%" } } } ] }
+EOF
+validate_sensor_config "$T/uk_attr.json" 2>"$T/e34" \
+  && fail "unknown attribute key accepted"
+grep -q 'drives\[0\].attributes\[5\]: unknown key "uom" (allowed: name, source, transform, device_class, unit)' "$T/e34" \
+  || fail "wrong error: $(cat "$T/e34")"
+echo "PASS: unknown attribute key rejected"
+
 echo '{"version":1,"drives":[{"match":{"model":"m"},"attributes":{"231":{"source":"banana"}}}]}' > "$T/badsource.json"
 validate_sensor_config "$T/badsource.json" 2>"$T/e16" && fail "bad source accepted"
 grep -q ".source: must be raw or normalized" "$T/e16" || fail "wrong error: $(cat "$T/e16")"
