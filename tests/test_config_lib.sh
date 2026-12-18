@@ -1,12 +1,12 @@
 #!/bin/bash
-# Unit tests for the sensor config functions in lib/common.sh
+# Unit tests for the sensor config functions in lib/sensor_config_logic.sh
 # (validate_sensor_config, load_sensor_config, match_drive_config).
 # Standalone - no broker, no mocks needed.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "${SCRIPT_DIR}/.." && pwd)"
 # shellcheck disable=SC1091  # path is built at runtime via ${REPO}
-source "${REPO}/lib/common.sh"
+source "${REPO}/lib/sensor_config_logic.sh"
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 
@@ -150,8 +150,9 @@ cat > "$T/dcw.json" <<'EOF'
 EOF
 export SENSOR_CONFIG_FILE="$T/dcw.json"
 load_sensor_config 2>"$T/e23" || fail "load with unknown device_class failed"
-grep -q "Warning: device_class 'banana'" "$T/e23" || fail "device_class warning missing: $(cat "$T/e23")"
-echo "PASS: unknown device_class warns but loads"
+check "unknown device_class: JSON loaded" "${SENSOR_CONFIG_JSON:+set}" "set"
+if grep -q "Warning" "$T/e23"; then fail "unexpected warning: $(cat "$T/e23")"; fi
+echo "PASS: unknown device_class accepted silently"
 
 export SENSOR_CONFIG_FILE="$T/nonexistent.json"
 if load_sensor_config 2>"$T/e24"; then fail "missing file load accepted"; fi
