@@ -96,6 +96,43 @@ echo '{"version":1,"drives":[{"match":{"model":"m"},"attributes":{"231":{"name":
 validate_sensor_config "$T/badtransform.json" 2>"$T/e15" && fail "unknown transform accepted"
 grep -q 'unknown transform "my_own"' "$T/e15" || fail "wrong error: $(cat "$T/e15")"
 echo "PASS: unknown transform rejected"
+grep -q 'no function transform_my_own defined' "$T/e15" || fail "missing-function hint missing: $(cat "$T/e15")"
+echo "PASS: unknown transform names missing function"
+
+# 9b. transform function checks (2.3c)
+echo '{"version":1,"drives":[{"match":{"model":"m"},"attributes":{"231":{"source":"raw","transform":"dummy_ok"}}}]}' > "$T/oktrans.json"
+transform_dummy_ok() { printf '%s\n' "$1"; }
+validate_sensor_config "$T/oktrans.json" 2>"$T/e25" || fail "declared transform rejected: $(cat "$T/e25")"
+echo "PASS: declared transform accepted"
+
+echo '{"version":1,"drives":[{"match":{"model":"m"},"attributes":{"231":{"source":"raw","transform":"Bad Name"}}}]}' > "$T/badname.json"
+validate_sensor_config "$T/badname.json" 2>"$T/e26" && fail "invalid transform name accepted"
+grep -q "invalid name" "$T/e26" || fail "wrong error: $(cat "$T/e26")"
+echo "PASS: invalid transform name rejected"
+
+cat > "$T/user.sh" <<'EOF'
+transform_mycheck() { printf '%s\n' "$1"; }
+EOF
+echo '{"version":1,"drives":[{"match":{"model":"m"},"attributes":{"231":{"source":"raw","transform":"mycheck"}}}]}' > "$T/uc.json"
+REPO="$REPO" SENSOR_TRANSFORMS_FILE="$T/user.sh" bash -c '
+  source "$REPO/lib/transforms.sh"
+  source "$REPO/lib/sensor_config_logic.sh"
+  validate_sensor_config "$1" 2>&1' _ "$T/uc.json" > "$T/e27" \
+  || fail "user transform rejected: $(cat "$T/e27")"
+echo "PASS: user transform file accepted"
+
+cat > "$T/dup.sh" <<'EOF'
+transform_hours_prefix() { :; }
+EOF
+REPO="$REPO" SENSOR_TRANSFORMS_FILE="$T/dup.sh" bash -c '
+  source "$REPO/lib/transforms.sh"' 2>"$T/e28" && fail "duplicate transform accepted"
+grep -q "duplicate transform 'hours_prefix'" "$T/e28" || fail "wrong error: $(cat "$T/e28")"
+echo "PASS: duplicate transform rejected"
+
+REPO="$REPO" SENSOR_TRANSFORMS_FILE="$T/does-not-exist.sh" bash -c '
+  source "$REPO/lib/transforms.sh"' 2>"$T/e29" && fail "missing transforms file accepted"
+grep -q "not found" "$T/e29" || fail "wrong error: $(cat "$T/e29")"
+echo "PASS: missing transforms file rejected"
 
 echo '{"version":1,"drives":[{"match":{"model":"m"},"attributes":{"231":{"source":"banana"}}}]}' > "$T/badsource.json"
 validate_sensor_config "$T/badsource.json" 2>"$T/e16" && fail "bad source accepted"

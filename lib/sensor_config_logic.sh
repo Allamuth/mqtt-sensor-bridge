@@ -24,9 +24,6 @@ readonly _SENSOR_CONFIG_LOGIC_SOURCED=1
 SENSOR_CONFIG_FILE="${SENSOR_CONFIG_FILE:-}"
 SENSOR_CONFIG_JSON=""
 
-# Transforms a config attribute may reference; implemented in code.
-KNOWN_TRANSFORMS=(hours_prefix lba_to_bytes)
-
 #######################################
 # Validation chunk: root-level checks (object, version, drives array).
 # Emits one error string per problem on STDOUT (empty output = valid).
@@ -94,8 +91,9 @@ validate_config_match_checks() {
 
 #######################################
 # Validation chunk: per-entry attributes checks.
-# Reads TRANSFORM_RE from the environment (alternation of
-# KNOWN_TRANSFORMS, built by validate_sensor_config).
+# Only checks the transform's shape here (string, name pattern); whether
+# a transform function of that name exists is checked by
+# validate_sensor_config, which sees the loaded transform functions.
 # Emits one error string per problem on STDOUT (empty output = valid).
 # Arguments:
 #   $1 - path to the config file
@@ -127,8 +125,8 @@ validate_config_attributes_checks() {
             | ($a.value.transform? // null) as $t
             | if $t == null then empty
               elif ($t|type) == "string" then
-                ( if ($t | test("^(" + $ENV.TRANSFORM_RE + ")$")) then empty
-                  else "\($aw).transform: unknown transform \"\($t)\"" end )
+                ( if ($t | test("^[a-z_][a-z0-9_]*$")) then empty
+                  else "\($aw).transform: invalid name \"\($t | gsub("\\n"; " "))\" (must match ^[a-z_][a-z0-9_]*$)" end )
               else "\($aw).transform: must be a string" end ),
           ( select(($a.value|type) == "object")
             | (($a.value.device_class? // null) | type) as $t
@@ -147,8 +145,8 @@ validate_config_attributes_checks() {
 
 #######################################
 # Validate the sensor configuration file.
-# Globals:
-#   KNOWN_TRANSFORMS
+# Requires the transform functions to be defined already (source
+# lib/transforms.sh first; it also loads SENSOR_TRANSFORMS_FILE).
 # Arguments:
 #   $1 - path to the config file
 # Outputs:
@@ -169,10 +167,6 @@ validate_sensor_config() {
     return 1
   fi
 
-  local transform_re
-  transform_re="$(IFS='|'; echo "${KNOWN_TRANSFORMS[*]}")"
-  export TRANSFORM_RE="$transform_re"
-
   local errors="" chunk_out chunk_rc chunk
   for chunk in validate_config_root_checks validate_config_match_checks \
                validate_config_attributes_checks; do
@@ -184,6 +178,33 @@ validate_sensor_config() {
     fi
     errors+="${chunk_out}"
   done
+
+  # Transform existence checks run here, not in the jq chunks, because
+  # they need the bash function table. Only reached when the structure
+  # is otherwise valid.
+  if [[ -z "$errors" ]]; then
+    local tlist tlist_rc=0 tpath tname
+    tlist="$(jq -r '
+      (.drives? // null) | select(type == "array") | to_entries[] as $e
+      | (($e.value.attributes? // null) | type) as $at
+      | select($at == "object")
+      | $e.value.attributes | to_entries[]
+      | select((.value|type) == "object")
+      | (.value.transform? // "") as $t
+      | select($t != "")
+      | "drives[\($e.key)].attributes[\(.key)]|\($t)"' \
+      "$config_file")" || tlist_rc=$?
+    if (( tlist_rc != 0 )); then
+      echo "Error: internal: transform list extraction crashed (jq rc=${tlist_rc})" >&2
+      return 1
+    fi
+    while IFS='|' read -r tpath tname; do
+      [[ -n "$tpath" ]] || continue
+      if ! declare -F "transform_${tname}" > /dev/null; then
+        errors+="${tpath}: unknown transform \"${tname}\" (no function transform_${tname} defined)"$'\n'
+      fi
+    done <<< "$tlist"
+  fi
 
   if [[ -n "$errors" ]]; then
     echo "Error: invalid sensor config ${config_file}:" >&2
