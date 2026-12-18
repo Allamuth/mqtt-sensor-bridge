@@ -103,7 +103,8 @@ load_drives_cache() {
 
 #######################################
 # Parse a pipe-delimited drive record from the cache.
-# Record format: drive|model|serial|capacity|drive_type|attribute_specs
+# Record format:
+#   drive|model|serial|capacity|drive_type|attribute_specs[|sector_size]
 # The spec field holds comma-separated attribute specs: bare ids
 # (generic semantics) and id:source[:transform] (config-driven).
 # Only the drive path and spec list are used for publishing;
@@ -118,12 +119,12 @@ load_drives_cache() {
 #   1 if the record is malformed.
 #   0 on success.
 # Creates:
-#   DRIVE_PATH, ATTRIBUTES
+#   DRIVE_PATH, ATTRIBUTES, SECTOR_SIZE
 #######################################
 parse_drive_record() {
   local record="$1"
 
-  IFS='|' read -r DRIVE_PATH _ _ _ _ ATTRIBUTES \
+  IFS='|' read -r DRIVE_PATH _ _ _ _ ATTRIBUTES SECTOR_SIZE \
     <<< "$record"
 
   if [[ -z "$DRIVE_PATH" || -z "$ATTRIBUTES" ]]; then
@@ -347,7 +348,7 @@ handle_publish() {
         echo "WARNING: no transform function 'transform_${SPEC_TRANSFORM}' for ${attr_id}, marking offline" >&2
         return 1
       fi
-      if ! value="$("transform_${SPEC_TRANSFORM}" "$value")" \
+      if ! value="$("transform_${SPEC_TRANSFORM}" "$value" "${SECTOR_SIZE:-}")" \
         || [[ -z "$value" ]]; then
         echo "WARNING: transform '${SPEC_TRANSFORM}' failed for ${attr_id}, marking offline" >&2
         return 1

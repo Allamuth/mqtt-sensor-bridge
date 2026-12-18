@@ -333,7 +333,8 @@ handle_drives() {
   # Returns:
   #   None
   # Modifies:
-  #   CURRENT_DRIVES - Appends the attribute spec list to each drive entry.
+  #   CURRENT_DRIVES - Appends the attribute spec list and the config
+  #     entry's sector_size to each drive entry.
   #   MATCHED_CONFIG_TSV - Maps drive name to match_drive_config output.
   #######################################
   detect_smart_attributes() {
@@ -432,8 +433,16 @@ handle_drives() {
       local attrs_csv="${specs[*]}"
       attrs_csv="${attrs_csv// /,}"
 
-      # Append attributes as final pipe-delimited field
-      updated_drives+=("${drive}|${attrs_csv}")
+      # Sector size from the matched config entry (empty if unset), used
+      # by transforms at publish time.
+      local drive_sector_size=""
+      if [[ -n "$config_tsv" ]]; then
+        drive_sector_size="$(awk -F'\t' 'NR == 1 { print $7; exit }' \
+          <<< "$config_tsv")"
+      fi
+
+      # Append attributes and sector size as final pipe-delimited fields
+      updated_drives+=("${drive}|${attrs_csv}|${drive_sector_size}")
     done
 
     # Replace global array
