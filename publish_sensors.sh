@@ -103,8 +103,10 @@ load_drives_cache() {
 
 #######################################
 # Parse a pipe-delimited drive record from the cache.
-# Record format: drive|model|serial|capacity|drive_type|attributes
-# Only the drive path and attribute list are used for publishing;
+# Record format: drive|model|serial|capacity|drive_type|attribute_specs
+# The spec field holds comma-separated attribute specs: bare ids
+# (generic semantics) and id:source[:transform] (config-driven).
+# Only the drive path and spec list are used for publishing;
 # the remaining fields are read as placeholders.
 # Globals:
 #   None
@@ -262,38 +264,98 @@ handle_publish() {
   }
 
   #######################################
-  # Extract the published value for one attribute. Dispatches between
-  # raw and normalized extraction and normalizes the result.
+  # Parse one attribute spec from the cache into SPEC_ID, SPEC_SOURCE,
+  # SPEC_TRANSFORM and SPEC_BARE.
+  # Bare id (SPEC_BARE=true): generic semantics - raw value, with
+  # hours normalization for 9/240. "id:source[:transform]":
+  # config-driven; transform is a function transform_<name>.
   # Globals:
   #   None
   # Arguments:
+  #   $1 - spec: attribute spec from the cache.
+  # Outputs:
+  #   Writes a warning to STDERR if the spec is malformed.
+  # Returns:
+  #   1 if the spec is malformed.
+  #   0 on success.
+  # Creates:
+  #   SPEC_ID, SPEC_SOURCE, SPEC_TRANSFORM, SPEC_BARE
+  #######################################
+  parse_attr_spec() {
+    local spec="$1" rest
+    SPEC_BARE=false
+    SPEC_TRANSFORM=""
+    IFS=':' read -r SPEC_ID SPEC_SOURCE SPEC_TRANSFORM rest <<< "$spec"
+
+    if [[ "$spec" != *:* ]]; then
+      SPEC_BARE=true
+      SPEC_SOURCE="raw"
+    fi
+
+    if [[ -z "$SPEC_ID" || -n "$rest" ]] \
+      || [[ ! "$SPEC_ID" =~ ^[0-9]+$ ]] \
+      || [[ "$SPEC_SOURCE" != "raw" && "$SPEC_SOURCE" != "normalized" ]] \
+      || [[ -n "$SPEC_TRANSFORM" \
+        && ! "$SPEC_TRANSFORM" =~ ^[a-z_][a-z0-9_]*$ ]]; then
+      echo "WARNING: malformed attribute spec '${spec}', skipping" >&2
+      return 1
+    fi
+  }
+
+  #######################################
+  # Extract the published value for one attribute. Dispatches between
+  # raw and normalized extraction by spec source, applies the spec's
+  # transform function (config-driven specs) and falls back to the
+  # built-in hours normalization for bare 9/240.
+  # Globals:
+  #   SPEC_TRANSFORM, SPEC_BARE
+  # Arguments:
   #   $1 - smartctl_output: Full smartctl attribute output.
   #   $2 - attr_id: SMART attribute ID.
+  #   $3 - source: "raw" or "normalized".
   # Outputs:
   #   Writes the value to STDOUT.
   # Returns:
-  #   1 if the value cannot be extracted.
+  #   1 if the value cannot be extracted or the transform failed.
   #   0 on success.
   #######################################
   extract_sensor_value() {
     local smartctl_output="$1"
     local attr_id="$2"
+    local source="$3"
     local value
 
-    case "$attr_id" in
-      # 232 Available_Reservd_Space / 233 Media_Wearout_Indicator: the
-      # raw column is misleading (e.g. Intel reports raw 0 for a healthy
-      # drive); the normalized VALUE column is the metric.
-      232|233)
+    # SPEC_SOURCE is validated by parse_attr_spec; the internal error
+    # below is a guard against future call sites bypassing that check -
+    # an unknown source must fail loudly, not silently read raw.
+    case "$source" in
+      normalized)
         value="$(extract_normalized_value "$smartctl_output" "$attr_id")"
         ;;
-      *)
+      raw)
         value="$(extract_raw_value "$smartctl_output" "$attr_id")"
+        ;;
+      *)
+        echo "Error: internal: unknown source '${source}' for attr ${attr_id}" >&2
+        return 1
         ;;
     esac
     [[ -n "$value" ]] || return 1
 
-    normalize_raw_value "$attr_id" "$value"
+    if [[ -n "$SPEC_TRANSFORM" ]]; then
+      if ! declare -F "transform_${SPEC_TRANSFORM}" > /dev/null; then
+        echo "WARNING: no transform function 'transform_${SPEC_TRANSFORM}' for ${attr_id}, marking offline" >&2
+        return 1
+      fi
+      if ! value="$("transform_${SPEC_TRANSFORM}" "$value")" \
+        || [[ -z "$value" ]]; then
+        echo "WARNING: transform '${SPEC_TRANSFORM}' failed for ${attr_id}, marking offline" >&2
+        return 1
+      fi
+    elif [[ "$SPEC_BARE" == true ]]; then
+      value="$(normalize_raw_value "$attr_id" "$value")"
+    fi
+    echo "$value"
   }
 
   #######################################
@@ -329,7 +391,8 @@ handle_publish() {
   #   None (uses publish_sensor_unavailable from common.sh)
   # Arguments:
   #   $1 - drive_path: Drive path without /dev/ prefix (e.g. sda).
-  #   $2 - attr_list: Space-separated SMART attribute IDs.
+  #   $2 - attr_list: Space-separated attribute specs; topics use the
+  #        bare id part of each spec.
   # Outputs:
   #   Publishes "offline" to the availability topics (retained=true).
   #   Writes status messages to STDERR.
@@ -339,9 +402,10 @@ handle_publish() {
   mark_sensors_offline() {
     local drive_path="$1"
     local attr_list="$2"
-    local attr_id
+    local spec attr_id
 
-    for attr_id in $attr_list; do
+    for spec in $attr_list; do
+      attr_id="${spec%%:*}"
       publish_sensor_unavailable "/${drive_path}_${attr_id}/available"
       echo "Marked ${drive_path} attr ${attr_id} offline" >&2
     done
@@ -358,9 +422,12 @@ handle_publish() {
       continue
     fi
 
-    local attr_id raw_value
-    for attr_id in ${ATTRIBUTES//,/ }; do
-      if raw_value="$(extract_sensor_value "$SMART_OUTPUT" "$attr_id")"; then
+    local attr_id raw_value spec
+    for spec in ${ATTRIBUTES//,/ }; do
+      parse_attr_spec "$spec" || continue
+      attr_id="$SPEC_ID"
+      if raw_value="$(extract_sensor_value "$SMART_OUTPUT" "$attr_id" \
+        "$SPEC_SOURCE")"; then
         publish_sensor_state "$DRIVE_PATH" "$attr_id" "$raw_value"
         echo "Published ${DRIVE_PATH} attr ${attr_id}: ${raw_value}" >&2
       else
