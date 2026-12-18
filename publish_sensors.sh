@@ -24,6 +24,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
 # shellcheck disable=SC1091  # path is built at runtime via ${SCRIPT_DIR}
+source "${SCRIPT_DIR}/lib/transforms.sh"
+# shellcheck disable=SC1091  # path is built at runtime via ${SCRIPT_DIR}
 source "${SCRIPT_DIR}/lib/sensor_config_logic.sh"
 
 # Parse command line arguments

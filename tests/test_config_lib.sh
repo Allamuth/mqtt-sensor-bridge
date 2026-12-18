@@ -6,6 +6,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "${SCRIPT_DIR}/.." && pwd)"
 # shellcheck disable=SC1091  # path is built at runtime via ${REPO}
+source "${REPO}/lib/transforms.sh"
+# shellcheck disable=SC1091  # path is built at runtime via ${REPO}
 source "${REPO}/lib/sensor_config_logic.sh"
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
