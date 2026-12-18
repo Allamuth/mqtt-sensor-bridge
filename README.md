@@ -5,6 +5,11 @@ Home Assistant auto-discovery:
 
 - **`lib/common.sh`** - Shared library (MQTT publishing, environment and
   broker checks). Sourced by both scripts, not called directly.
+- **`lib/transforms.sh`** - Built-in transform functions for
+  config-driven attributes, plus loading of user-defined transforms
+  (`SENSOR_TRANSFORMS_FILE`).
+- **`lib/sensor_config_logic.sh`** - Sensor config validation, loading
+  and drive matching (`SENSOR_CONFIG_FILE`, see below).
 - **`discover_sensors.sh`** - Discovers drives and their SMART attributes,
   publishes Home Assistant MQTT discovery messages and maintains the drive
   cache. Intended to run at boot.
@@ -68,6 +73,101 @@ Because `publish_sensors.sh` depends on the cache written by
 `discover_sensors.sh`, run discovery first (at least once; typically at
 every boot).
 
+## Device-specific attribute configuration
+
+SMART attribute semantics differ between vendors: attribute 233 is a wear
+percentage (normalized, higher = better) on Intel SSDs but a raw
+flash-write counter on Kingston SSDs, and the LBA counts of attributes
+241/242 only become meaningful when multiplied by the drive's sector
+size. A JSON configuration file maps drives to per-attribute handling.
+Only a generic, universally meaningful attribute set stays hard-coded:
+4, 5, 9, 10, 12, 191, 194 (or 190 when 194 is not reported), 197, 198,
+199.
+
+Enable it by pointing `SENSOR_CONFIG_FILE` at a config file in the
+environment of both scripts (unset/empty = feature disabled; every drive
+falls back to the generic attribute set). A commented example covering
+the test fixtures is in
+[config/sensors_config.example.json](config/sensors_config.example.json).
+
+### Config schema (version 1)
+
+```json
+{
+  "version": 1,
+  "drives": [
+    {
+      "comment": "free-form, shown in warnings",
+      "match": { "serials": ["SERIAL1", "SERIAL2"], "model": "MODEL", "family": "FAMILY" },
+      "sector_size": 512,
+      "attributes": {
+        "233": { "name": "media_wearout_indicator", "source": "normalized", "unit": "%" },
+        "241": { "name": "total_host_writes", "source": "raw",
+                 "transform": "lba_to_bytes", "device_class": "data_size", "unit": "B" }
+      }
+    }
+  ]
+}
+```
+
+- `match`: a drive matches an entry when **all** given keys match; a key
+  given as a list matches when **any** of its elements matches. Among
+  matching entries the strongest key wins (serial > model > family); the
+  first entry at that level wins, ties produce a warning naming the
+  competing `comment`s. An empty `match` is an error.
+- `attributes`: object keyed by SMART attribute id. `source` selects the
+  smartctl column (`raw`, the default, or `normalized`); `name` overrides
+  the entity name; `device_class` and `unit` go into the discovery
+  message; `transform` names a transform function applied to the
+  extracted value.
+- `sector_size`: bytes per sector, required by transforms like
+  `lba_to_bytes`; transforms that need it fail loudly (sensor goes
+  offline) when it is missing.
+
+For hard-coded generic attributes the raw value is published; attributes
+9/240 get the leading hours count extracted when the drive reports the
+`38317h+15m+44.145s` format.
+
+### Validation contract
+
+The config is validated loudly at load time; an invalid config aborts the
+run: `version` must be 1; unknown keys (at root, entry and attribute
+level) are errors; attribute ids must be numeric; `source` must be `raw`
+or `normalized`; a `transform` must reference an existing
+`transform_<name>` function. Built-in transforms live in
+`lib/transforms.sh` (`hours_prefix`, `lba_to_bytes`). Additional
+transforms can be supplied via `SENSOR_TRANSFORMS_FILE` (a bash file
+sourced after the built-ins; redefining an existing transform name is a
+hard error - no silent shadowing). **Warning**: sourcing
+`SENSOR_TRANSFORMS_FILE` executes arbitrary bash code - only point it at
+files you trust.
+
+`device_class` and `unit` are user-owned values passed through unchecked:
+`device_class` must be a valid [Home Assistant MQTT sensor device_class](https://www.home-assistant.io/integrations/sensor/#device-class)
+(HA rejects discovery configs with unknown classes at discovery time);
+`unit` is any string.
+
+### Config edits require a discovery run
+
+`discover_sensors.sh` runs at boot: it matches the detected drives
+against the config, merges the resulting attribute specs into
+`drives.cache` and publishes the discovery messages. `publish_sensors.sh`
+only reads the cache. Config changes (new attributes, renamed entities,
+changed `device_class`/`unit`) therefore take effect only after the next
+discovery run - re-run `discover_sensors.sh` (or reboot) after editing
+the config.
+
+### Stale entities
+
+Removing an attribute from the config (or replacing a drive) leaves the
+old Home Assistant entity behind. Clear it by publishing an empty
+retained payload to the entity's config topic:
+
+```bash
+mosquitto_pub -h <broker> \
+  -t "homeassistant/sensor/host_<hostname>/<drive>_<attr>/config" -n -r
+```
+
 ## Testing
 
 The repository ships an integration test suite that runs both scripts
@@ -129,15 +229,10 @@ WantedBy=timers.target
 Planned features and known gaps, roughly in the order they are intended to
 be worked on:
 
-- **Device-specific attribute configuration** (next major feature): SMART
-  attribute semantics differ between vendors (e.g. attribute 233 is a wear
-  percentage on Intel SSDs but a raw flash-write counter on Kingston SSDs).
-  A JSON configuration file will map drives (by model/family/serial) to
-  per-attribute handling: value source (raw/normalized), unit, device class
-  and named transforms (e.g. LBA-to-bytes with a sector size). Only a
-  generic, universally meaningful set of attributes stays hard-coded.
 - **Attribute suppression per config entry**: allow excluding individual
-  attributes from reporting via the configuration file.
+  attributes from reporting via the configuration file (`suppress: [...]`
+  per entry; this complements the device-specific attribute configuration
+  described above).
 - **First-run helper**: a script that runs `smartctl` once and points the
   user at potentially interesting attributes of their drives (similar to
   what `lm_sensors` does with `sensors-detect`), to ease writing the config.
