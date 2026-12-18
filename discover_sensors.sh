@@ -187,6 +187,9 @@ publish_discovery() {
 #   CACHED_DRIVES
 #   MISSING_DRIVES_RECORDS
 #   MISSING_ATTRS_BY_DRIVE
+#   SENSOR_CONFIG_JSON
+#   DRIVE_FAMILY
+#   MATCHED_CONFIG_TSV
 # Arguments:
 #   None
 # Outputs:
@@ -197,6 +200,13 @@ publish_discovery() {
 #   0 on success.
 #######################################
 handle_drives() {
+
+  # Side maps keyed by drive name (without /dev/ prefix); not cached.
+  # DRIVE_FAMILY: model family from smartctl -i, used for config matching.
+  # MATCHED_CONFIG_TSV: match_drive_config output per drive, reused by
+  # publish_drive_discovery for the config-driven discovery messages.
+  declare -g -A DRIVE_FAMILY=()
+  declare -g -A MATCHED_CONFIG_TSV=()
 
   #######################################
   # Discover currently installed drives in the system.
@@ -232,6 +242,7 @@ handle_drives() {
   # Detect if each drive is HDD, SSD, or NVME and extract metadata.
   # Globals:
   #   CURRENT_DRIVES
+  #   DRIVE_FAMILY
   # Arguments:
   #   None
   # Outputs:
@@ -240,12 +251,13 @@ handle_drives() {
   #   None
   # Modifies:
   #   CURRENT_DRIVES - Enriches each entry with model, serial, capacity, type.
+  #   DRIVE_FAMILY - Maps drive name to its model family (may be empty).
   #######################################
   detect_drive_types() {
     local new_drives=()
 
     for drive in "${CURRENT_DRIVES[@]}"; do
-      local drive_type smartctl_output model serial capacity 
+      local drive_type smartctl_output model serial capacity family
       case "$drive" in
         nvme*)
           drive_type="nvme"
@@ -269,6 +281,11 @@ handle_drives() {
             gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2)
             print $2
           }')
+          family=$(echo "${smartctl_output}" | awk -F: '
+            /^[[:space:]]*Model Family:/ {
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2)
+            print $2
+          }')
           capacity=$(echo "${smartctl_output}" | awk -F'[][]' \
             '/User Capacity:/ {print $2}')
 
@@ -288,6 +305,7 @@ handle_drives() {
           echo "ERROR: Drive detected which is not NVME, HDD, or SSD!" >&2
           ;;
       esac
+      DRIVE_FAMILY["$drive"]="${family:-}"
       # Build pipe-delimited record and store in temporary array
       new_drives+=("${drive}|${model}|${serial}|${capacity}|${drive_type}")
     done
@@ -296,27 +314,34 @@ handle_drives() {
   }
 
   #######################################
-  # Detect available SMART attributes for each drive.
-  # Only the generic attribute set is hard-coded; vendor-specific
-  # attributes are merged from the sensors config (2.4-ii).
+  # Detect available SMART attributes for each drive and build the
+  # attribute spec list. Generic attributes stay bare ids; attributes
+  # configured for this drive become "id:source" or
+  # "id:source:transform" specs (intersected with what the drive
+  # actually reports; a config attr shared with the generic set wins).
   # Globals:
   #   CURRENT_DRIVES
   #   COMMON_ATTRS
+  #   SENSOR_CONFIG_JSON
+  #   DRIVE_FAMILY
+  #   MATCHED_CONFIG_TSV
   # Arguments:
   #   None
   # Outputs:
-  #   Writes warning messages to STDERR if attributes cannot be read.
+  #   Writes warning messages to STDERR if attributes cannot be read or
+  #   a config attribute is not reported by the drive.
   # Returns:
   #   None
   # Modifies:
-  #   CURRENT_DRIVES - Appends detected SMART attribute IDs to each drive entry.
+  #   CURRENT_DRIVES - Appends the attribute spec list to each drive entry.
+  #   MATCHED_CONFIG_TSV - Maps drive name to match_drive_config output.
   #######################################
   detect_smart_attributes() {
     local updated_drives=()
     for drive in "${CURRENT_DRIVES[@]}"; do
       local drive_path="/dev/${drive%%|*}"
-      local -a detected_attributes=()
-      local detected_attributes_csv=""
+      local drive_name="${drive%%|*}"
+      local -a raw_ids=() detected_attributes=()
       local attribute_output
       attribute_output=$(smartctl -A "$drive_path" 2>/dev/null)
       if [[ -z "$attribute_output" ]]; then
@@ -324,21 +349,21 @@ handle_drives() {
         continue
       fi
 
+      # Collect every numeric attribute id the drive reports; filtering
+      # happens below (generic set) and via the config merge.
       while IFS= read -r line; do
         [[ "$line" =~ ^ID#|^#|^[[:space:]]*$ ]] && continue
         local attr_id
         attr_id=$(echo "${line}" | awk '{print $1}')
 
         if [[ "$attr_id" =~ ^[0-9]+$ ]]; then
-          if [[ -v COMMON_ATTRS[$attr_id] ]]; then
-            detected_attributes+=("$attr_id")
-          fi
+          raw_ids+=("$attr_id")
         fi
       done <<< "$attribute_output"
 
-      if [[ ${#detected_attributes[@]} -gt 0 ]]; then
+      if [[ ${#raw_ids[@]} -gt 0 ]]; then
         readarray -t detected_attributes < <(
-        printf '%s\n' "${detected_attributes[@]}" | sort -n -u)
+        printf '%s\n' "${raw_ids[@]}" | sort -n -u)
 
         local has_194=false
         for attr in "${detected_attributes[@]}"; do
@@ -356,12 +381,59 @@ handle_drives() {
         fi
       fi
 
-      # Convert detected_attributes to comma separated list string
-      detected_attributes_csv="${detected_attributes[*]}"
-      detected_attributes_csv="${detected_attributes_csv// /,}"
+      # Generic attributes stay bare ids; config attributes become specs.
+      # Keyed by id, so a config attr shared with the generic set
+      # replaces the bare form.
+      declare -A spec_by_id=()
+      declare -A detected_map=()
+      for attr in "${detected_attributes[@]}"; do
+        detected_map["$attr"]=1
+        if [[ -v COMMON_ATTRS[$attr] ]]; then
+          spec_by_id["$attr"]="$attr"
+        fi
+      done
+
+      local config_tsv=""
+      if [[ -n "${SENSOR_CONFIG_JSON:-}" ]]; then
+        local c_model c_serial
+        IFS='|' read -r _ c_model c_serial _ _ <<< "$drive"
+        if ! config_tsv="$(match_drive_config "$c_serial" "$c_model" \
+          "${DRIVE_FAMILY[$drive_name]:-}")"; then
+          echo "WARNING: drive config matching failed for ${drive_path}; continuing with generic attributes only" >&2
+          config_tsv=""
+        fi
+      fi
+      MATCHED_CONFIG_TSV["$drive_name"]="$config_tsv"
+
+      if [[ -n "$config_tsv" ]]; then
+        # Parsed with awk, not read: TSV fields can be empty and read
+        # with IFS=$'\t' collapses consecutive tabs (whitespace IFS).
+        local c_attr spec
+        while IFS=$'\t' read -r c_attr spec; do
+          [[ -n "$c_attr" ]] || continue
+          if [[ -n "${detected_map[$c_attr]:-}" ]]; then
+            spec_by_id["$c_attr"]="$spec"
+          else
+            echo "WARNING: config attribute ${c_attr} is not reported by ${drive_path}, skipped" >&2
+          fi
+        done < <(awk -F'\t' \
+          '$1 != "" { s = $1 ":" $2; if ($3 != "") s = s ":" $3; print $1 "\t" s }' \
+          <<< "$config_tsv")
+      fi
+
+      # Spec list sorted by attribute id, comma separated.
+      local -a sorted_ids=() specs=()
+      if (( ${#spec_by_id[@]} > 0 )); then
+        mapfile -t sorted_ids < <(printf '%s\n' "${!spec_by_id[@]}" | sort -n)
+        for attr in "${sorted_ids[@]}"; do
+          specs+=("${spec_by_id[$attr]}")
+        done
+      fi
+      local attrs_csv="${specs[*]}"
+      attrs_csv="${attrs_csv// /,}"
 
       # Append attributes as final pipe-delimited field
-      updated_drives+=("${drive}|${detected_attributes_csv}")
+      updated_drives+=("${drive}|${attrs_csv}")
     done
 
     # Replace global array
@@ -456,15 +528,18 @@ handle_drives() {
         IFS='|' read -r _ _ _ _ _ cached_attributes <<< \
           "${cached_drives_map[$drive]}"
 
-        # Find attributes in cached but not current
+        # Find attributes in cached but not current. Specs are compared
+        # by their id part: a source/transform change alone re-triggers
+        # discovery but does not count as a missing attribute.
         local missing_attrs=()
-        for cached_attr_id in ${cached_attributes//,/ }; do
+        for cached_spec in ${cached_attributes//,/ }; do
+          local cached_id="${cached_spec%%:*}"
           local found=false
-          for current_attr_id in ${current_attributes//,/ }; do
-            [[ "$cached_attr_id" == "$current_attr_id" ]] \
+          for current_spec in ${current_attributes//,/ }; do
+            [[ "$cached_id" == "${current_spec%%:*}" ]] \
               && found=true && break
           done
-          [[ "$found" == false ]] && missing_attrs+=("$cached_attr_id")
+          [[ "$found" == false ]] && missing_attrs+=("$cached_id")
         done
 
         # Store missing attributes for this drive
@@ -484,6 +559,10 @@ handle_drives() {
   #######################################
   # Send discovery messages for each drive's available sensors.
   # Creates MQTT discovery topics for Home Assistant to auto-create sensor entities.
+  # Bare attribute ids use the generic name/class/unit tables;
+  # "id:source[:transform]" specs are config-driven: name, device_class
+  # and unit come from the matched config entry and are passed through
+  # unchecked (the user owns them; see README).
   # Globals:
   #   HOST_NAME
   #   MQTT_DISCOVERY_BASE_TOPIC
@@ -491,6 +570,7 @@ handle_drives() {
   #   COMMON_ATTRS
   #   ATTRS_CLASS_MAP
   #   CLASS_UOM_MAP
+  #   MATCHED_CONFIG_TSV
   # Arguments:
   #   None
   # Outputs:
@@ -505,34 +585,56 @@ handle_drives() {
         attributes <<< "$drive"
       echo "Processing: ${drive_path}, Model: ${model}, Serial: ${serial_number}"
 
-      for attr_id in ${attributes//,/ }; do
-        local attr_name="${COMMON_ATTRS[$attr_id]:-}"
-        [[ -z "$attr_name" ]] && continue
+      for spec in ${attributes//,/ }; do
+        # Topics/unique_id always use the bare attribute id.
+        local attr_id="${spec%%:*}"
+        local attr_name device_class ha_device_class unit
+
+        if [[ "$spec" == *:* ]]; then
+          # Config-driven attribute: fields from the matched entry.
+          # awk, not read: TSV fields can be empty and read with
+          # IFS=$'\t' collapses consecutive tabs (whitespace IFS).
+          local cfg_dc="" cfg_unit="" cfg_name=""
+          local matched_tsv="${MATCHED_CONFIG_TSV[$drive_path]:-}"
+          if [[ -n "$matched_tsv" ]]; then
+            cfg_dc="$(awk -F'\t' -v id="$attr_id" \
+              '$1 == id { print $4; exit }' <<< "$matched_tsv")"
+            cfg_unit="$(awk -F'\t' -v id="$attr_id" \
+              '$1 == id { print $5; exit }' <<< "$matched_tsv")"
+            cfg_name="$(awk -F'\t' -v id="$attr_id" \
+              '$1 == id { print $6; exit }' <<< "$matched_tsv")"
+          fi
+          attr_name="${cfg_name:-$attr_id}"
+          ha_device_class="$cfg_dc"
+          unit="$cfg_unit"
+        else
+          attr_name="${COMMON_ATTRS[$attr_id]:-}"
+          [[ -z "$attr_name" ]] && continue
+
+          # Look up device class and unit from mappings
+          device_class="${ATTRS_CLASS_MAP[$attr_id]:-}"
+          unit=""
+          if [[ -n "$device_class" ]]; then
+            unit="${CLASS_UOM_MAP[$device_class]:-}"
+          fi
+
+          # duration_h/duration_ms are internal unit variants of the HA
+          # "duration" class: strip the unit suffix and let the unit carry
+          # the scale. Internal classes without an HA equivalent (percent)
+          # publish no device_class at all - HA rejects unknown classes,
+          # a unit-only sensor is the valid representation.
+          ha_device_class="$device_class"
+          ha_device_class="${ha_device_class%_h}"
+          ha_device_class="${ha_device_class%_ms}"
+          case "$ha_device_class" in
+            ""|temperature|duration|data_size) ;;
+            *) ha_device_class="" ;;
+          esac
+        fi
 
         # Create different topics needed for state, availability and config
         local state_topic="${MQTT_DISCOVERY_BASE_TOPIC}/${drive_path}_${attr_id}/state"
         local avail_topic="${MQTT_DISCOVERY_BASE_TOPIC}/${drive_path}_${attr_id}/available"
-
-        # Look up device class and unit from mappings
-        # Look up device class and unit from mappings
-        local device_class="${ATTRS_CLASS_MAP[$attr_id]:-}"
-        local unit=""
-        if [[ -n "$device_class" ]]; then
-          unit="${CLASS_UOM_MAP[$device_class]:-}"
-        fi
-
-        # duration_h/duration_ms are internal unit variants of the HA
-        # "duration" class: strip the unit suffix and let the unit carry
-        # the scale. Internal classes without an HA equivalent (percent)
-        # publish no device_class at all - HA rejects unknown classes,
-        # a unit-only sensor is the valid representation.
-        local ha_device_class="$device_class"
-        ha_device_class="${ha_device_class%_h}"
-        ha_device_class="${ha_device_class%_ms}"
-        case "$ha_device_class" in
-          ""|temperature|duration|data_size) ;;
-          *) ha_device_class="" ;;
-        esac
 
         message=$(jq -n \
           --arg name "${drive_path} ${attr_name//_/ }" \
@@ -586,7 +688,8 @@ handle_drives() {
     for drive in "${MISSING_DRIVES_RECORDS[@]}"; do
       IFS='|' read -r drive_path _ _ _ _ attributes <<< "$drive"
 
-      for attr_id in ${attributes//,/ }; do
+      for spec in ${attributes//,/ }; do
+        local attr_id="${spec%%:*}"
         publish_sensor_unavailable "/${drive_path}_${attr_id}/available"
         echo "${drive_path}_${attr_id} not available"
       done
@@ -632,4 +735,7 @@ handle_drives() {
 check_environment
 check_MQTT_broker
 init_caches
+# Config must load before detection: it decides the attribute specs.
+# Invalid config aborts loudly; the existing cache stays untouched.
+load_sensor_config
 handle_drives
