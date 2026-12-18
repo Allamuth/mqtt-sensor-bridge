@@ -27,6 +27,7 @@
     {
       "comment": "Kingston A400 240GB — all drives of this model",
       "match": { "model": "KINGSTON SA400S37240G" },
+      "sector_size": 512,
       "attributes": {
         "1":   { "name": "read_error_rate",    "source": "raw" },
         "181": { "name": "program_fail_count", "source": "raw" },
@@ -40,6 +41,7 @@
     {
       "comment": "Intel SSD 540s Series 512GB",
       "match": { "model": "INTEL SSDSC2KW512G8" },
+      "sector_size": 512,
       "attributes": {
         "183": { "name": "runtime_bad_block",        "source": "raw" },
         "184": { "name": "end_to_end_error",         "source": "raw" },
