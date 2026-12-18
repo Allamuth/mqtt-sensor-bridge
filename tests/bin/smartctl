@@ -3,17 +3,25 @@
 # Replays fixture files from tests/mocks:
 #   smartctl -A /dev/sdX -> <dev>_*.txt
 #   smartctl -i /dev/sdX -> <dev>_*.info
-# A <dev>_*.failed file containing an exit code makes the device fail
-# with empty output. Unknown devices fail like an unreadable drive.
+# A <dev>_*.failed file containing an exit code makes the device fail.
+# Unknown devices fail like an unreadable drive. Like real smartctl,
+# failures print a banner to STDOUT (real smartctl does that too, so
+# callers must judge by the exit code, not by empty output).
 set -euo pipefail
 
 MOCKS_DIR="${MOCKS_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../mocks" && pwd)}"
 
 dev="$(basename "${*: -1}")"
 
+mock_failure() {
+  echo "smartctl 7.5 2025-04-30 r5714 [mock] (local build)"
+  echo "Smartctl open device: /dev/${dev} failed: Permission denied"
+  exit "$1"
+}
+
 failed_file="$(compgen -G "${MOCKS_DIR}/${dev}"_*.failed | head -1 || true)"
 if [[ -n "$failed_file" ]]; then
-  exit "$(cat "$failed_file")"
+  mock_failure "$(cat "$failed_file")"
 fi
 
 case "$1" in
@@ -28,7 +36,7 @@ esac
 match="$(compgen -G "${MOCKS_DIR}/${pattern}" | head -1 || true)"
 if [[ -z "$match" ]]; then
   # Unknown device: behave like an unreadable drive.
-  exit 1
+  mock_failure 2
 fi
 
 cat "$match"
