@@ -146,7 +146,9 @@ parse_drive_record() {
 #   Writes status messages to STDERR.
 #   Publishes state and availability messages to MQTT.
 # Returns:
-#   None
+#   1 if no cached drive's SMART data could be read (environment
+#   problem, e.g. missing root privileges; nothing is published).
+#   0 otherwise.
 #######################################
 handle_publish() {
 
@@ -413,15 +415,39 @@ handle_publish() {
   }
 
   local record
+  local -A smart_outputs=() unreadable=()
+  local parsed=0 readable=0
 
+  # Phase 1: read every cached drive once. If not a single drive answers,
+  # this is an environment problem (typically missing root privileges),
+  # not a sensor problem: abort without publishing anything, so no mass
+  # retained-offline wipes out the previous state in Home Assistant.
+  for record in "${CACHED_DRIVES[@]}"; do
+    parse_drive_record "$record" || continue
+    parsed=$((parsed + 1))
+    if fetch_smart_output "/dev/${DRIVE_PATH}"; then
+      smart_outputs["$DRIVE_PATH"]="$SMART_OUTPUT"
+      readable=$((readable + 1))
+    else
+      unreadable["$DRIVE_PATH"]=1
+    fi
+  done
+
+  if (( parsed > 0 && readable == 0 )); then
+    echo "Error: smartctl returned no data for any of the ${parsed} cached drive(s). Missing root privileges?" >&2
+    return 1
+  fi
+
+  # Phase 2: publish; whole drives that stayed unreadable get all of
+  # their cached sensors marked offline.
   for record in "${CACHED_DRIVES[@]}"; do
     parse_drive_record "$record" || continue
 
-    if ! fetch_smart_output "/dev/${DRIVE_PATH}"; then
-      # Whole drive unreadable: mark all of its cached sensors offline.
+    if [[ -v "unreadable[${DRIVE_PATH}]" ]]; then
       mark_sensors_offline "$DRIVE_PATH" "${ATTRIBUTES//,/ }"
       continue
     fi
+    SMART_OUTPUT="${smart_outputs[${DRIVE_PATH}]}"
 
     local attr_id raw_value spec
     for spec in ${ATTRIBUTES//,/ }; do

@@ -248,13 +248,15 @@ handle_drives() {
   # Outputs:
   #   Writes error messages to STDERR if drive info cannot be retrieved.
   # Returns:
-  #   None
+  #   1 if smartctl returned no information for any drive (environment
+  #   problem, e.g. missing root privileges); 0 otherwise.
   # Modifies:
   #   CURRENT_DRIVES - Enriches each entry with model, serial, capacity, type.
   #   DRIVE_FAMILY - Maps drive name to its model family (may be empty).
   #######################################
   detect_drive_types() {
     local new_drives=()
+    local info_failures=0
 
     for drive in "${CURRENT_DRIVES[@]}"; do
       local drive_type smartctl_output model serial capacity family
@@ -263,11 +265,15 @@ handle_drives() {
           drive_type="nvme"
           ;;
         sd*|hd*|vd*)
-          smartctl_output=$(smartctl -i "/dev/${drive}" 2>/dev/null)
+          # || true: a failing smartctl (e.g. missing root privileges)
+          # must not kill the script via set -e; the empty-output check
+          # below handles the failure.
+          smartctl_output=$(smartctl -i "/dev/${drive}" 2>/dev/null) || true
 
           # check if smartctl -i reports if not error
           if [[ -z "$smartctl_output" ]]; then
             echo "ERROR: Could not get info for ${drive}" >&2
+            info_failures=$((info_failures + 1))
             continue
           fi
 
@@ -309,6 +315,14 @@ handle_drives() {
       # Build pipe-delimited record and store in temporary array
       new_drives+=("${drive}|${model}|${serial}|${capacity}|${drive_type}")
     done
+    # If not a single drive gave us information, this is an environment
+    # problem (typically missing root privileges), not an empty machine:
+    # abort loudly instead of "succeeding" with zero drives and writing
+    # an empty cache over a good one.
+    if [[ ${#new_drives[@]} -eq 0 ]]; then
+      echo "Error: smartctl returned no drive information for any of the ${#CURRENT_DRIVES[@]} detected drives. Missing root privileges?" >&2
+      return 1
+    fi
     # Replace global CURRENT_DRIVES with enriched data
     CURRENT_DRIVES=("${new_drives[@]}")
   }
@@ -344,7 +358,7 @@ handle_drives() {
       local drive_name="${drive%%|*}"
       local -a raw_ids=() detected_attributes=()
       local attribute_output
-      attribute_output=$(smartctl -A "$drive_path" 2>/dev/null)
+      attribute_output=$(smartctl -A "$drive_path" 2>/dev/null) || true
       if [[ -z "$attribute_output" ]]; then
         echo "WARNING: Could not get SMART attributes for ${drive_path}" >&2
         continue

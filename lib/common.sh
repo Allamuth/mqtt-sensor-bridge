@@ -58,6 +58,13 @@ check_environment() {
   if [[ "$environment_error" = true ]]; then
     exit 1
   fi
+
+  # smartctl needs root on most setups; warn early, because the failure
+  # mode downstream (unreadable drives) is otherwise easy to misread.
+  # Purely informational: some setups allow unprivileged SMART reads.
+  if (( EUID != 0 )); then
+    echo "Warning: not running as root; smartctl may not be able to read drive data." >&2
+  fi
 }
 
 #######################################
