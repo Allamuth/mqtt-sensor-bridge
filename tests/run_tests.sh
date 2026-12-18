@@ -150,6 +150,68 @@ while IFS='|' read -r drive _ _ _ drive_type attrs sector_size; do
 done < "$CACHE_FILE"
 pass "discover: cache contains 5 drives with expected attribute sets"
 
+# device_class of every published discovery config must be a valid HA
+# MQTT sensor device_class (test-level check; HA rejects unknown classes
+# at discovery time). Keep in sync with HA's sensor device_class list.
+HA_SENSOR_DEVICE_CLASSES="apparent_power aqi atmospheric_pressure battery
+carbon_dioxide carbon_monoxide current data_rate data_size date distance
+duration energy energy_storage enum frequency gas humidity illuminance
+irradiance moisture monetary nitrogen_dioxide nitrogen_monoxide
+nitrous_oxide ozone pm1 pm10 pm25 power power_factor precipitation
+precipitation_intensity pressure reactive_power signal_strength
+sound_pressure speed sulphur_dioxide temperature timestamp voc voltage
+volume volume_storage volume_flow_rate water weight wind_speed"
+
+dc_count=0
+# Discovery payloads are pretty-printed multi-line JSON; the recording
+# stub logs them verbatim, so reconstruct each message (from "-m " up
+# to the trailing "-q 1 -r") before parsing it with jq.
+while IFS= read -r payload; do
+  dc="$(jq -r '.device_class // ""' <<< "$payload")" \
+    || fail "invalid discovery JSON: $payload"
+  [[ -z "$dc" ]] && continue
+  dc_count=$((dc_count + 1))
+  # shellcheck disable=SC2086  # word list, unquoted grep -w is intended
+  grep -qw "$dc" <<< "$HA_SENSOR_DEVICE_CLASSES" \
+    || fail "discovery config with invalid HA device_class '$dc': $payload"
+done < <(awk '
+  /\/config -m / {
+    sub(/.*-m /, "")
+    buf = $0
+    if (buf ~ / -q 1 -r$/) { sub(/ -q 1 -r$/, "", buf); print buf; buf = "" }
+    else inmsg = 1
+    next
+  }
+  inmsg {
+    buf = buf " " $0
+    if (buf ~ / -q 1 -r$/) { sub(/ -q 1 -r$/, "", buf); print buf; buf = ""; inmsg = 0 }
+  }
+' "$PUB_LOG")
+[[ "$dc_count" -gt 0 ]] || fail "no discovery configs with device_class found"
+pass "discover: all $dc_count device_class values are valid HA sensor classes"
+
+echo "=== Phase 1b: malformed config aborts discover ==="
+
+# An invalid config must abort discovery loudly and leave the cache
+# empty (init_caches runs first and touches the file, but detection
+# and publishing must never run).
+BAD_CFG="${TMP_DIR}/bad_config.json"
+printf '{ "version": 1, "drives": [ { "match": { "model": "m" },\n  "typo_key": true, "attributes": { "5": {} } } ] }\n' > "$BAD_CFG"
+BAD_CACHE_DIR="${TMP_DIR}/cache_badcfg"
+mkdir -p "$BAD_CACHE_DIR"
+if SENSOR_CONFIG_FILE="$BAD_CFG" bash "${ROOT_DIR}/discover_sensors.sh" \
+    -c "$BAD_CACHE_DIR" -t "$BASE_TOPIC" \
+    2>"${TMP_DIR}/discover_badcfg.err"; then
+  fail "discover with invalid config exited zero"
+fi
+grep -q "Error: invalid sensor config" "${TMP_DIR}/discover_badcfg.err" \
+  || fail "invalid-config error missing: $(cat "${TMP_DIR}/discover_badcfg.err")"
+grep -q 'unknown key "typo_key"' "${TMP_DIR}/discover_badcfg.err" \
+  || fail "unknown-key error missing: $(cat "${TMP_DIR}/discover_badcfg.err")"
+[[ -f "$BAD_CACHE_DIR/drives.cache" && ! -s "$BAD_CACHE_DIR/drives.cache" ]] \
+  || fail "cache written despite invalid config"
+pass "discover: invalid config aborts loudly, cache stays empty"
+
 echo "=== Phase 2: publish_sensors.sh (recording mode) ==="
 
 # Extend the cache with edge cases:
@@ -233,6 +295,37 @@ pass "publish: all state payloads are valid JSON with a value key"
 if [[ -n "$non_numeric" ]]; then
   echo "WARN: non-numeric values published for numeric device classes:${non_numeric}"
 fi
+
+echo "=== Phase 2b: malformed cache spec ==="
+
+# A malformed spec in the cache must be skipped loudly (WARNING on
+# stderr) and non-fatally: the drive's other sensors still publish,
+# the malformed one produces no MQTT traffic at all.
+BAD_CACHE_DIR="${TMP_DIR}/cache_badspec"
+mkdir -p "$BAD_CACHE_DIR"
+head -1 "${TMP_DIR}/drives.cache.pristine" > "$BAD_CACHE_DIR/drives.cache"
+# Two malformed shapes: unknown source (9:bogus) and non-numeric id (xx:)
+sed -i 's/,9,/,9:bogus,xx:,/' "$BAD_CACHE_DIR/drives.cache"
+grep -q '9:bogus' "$BAD_CACHE_DIR/drives.cache" \
+  || fail "bad-spec test setup failed (no 9:bogus in cache)"
+
+: > "$PUB_LOG"
+bash "${ROOT_DIR}/publish_sensors.sh" -c "$BAD_CACHE_DIR" -t "$BASE_TOPIC" \
+  2>"${TMP_DIR}/publish_badspec.err" \
+  || fail "publish with malformed spec exited nonzero"
+
+grep -q "WARNING: malformed attribute spec '9:bogus', skipping" \
+  "${TMP_DIR}/publish_badspec.err" \
+  || fail "malformed spec 9:bogus not reported: $(cat "${TMP_DIR}/publish_badspec.err")"
+grep -q "WARNING: malformed attribute spec 'xx:', skipping" \
+  "${TMP_DIR}/publish_badspec.err" \
+  || fail "malformed spec xx: not reported: $(cat "${TMP_DIR}/publish_badspec.err")"
+if grep -qE "${BASE_TOPIC}/sda_(9|xx)/" "$PUB_LOG"; then
+  fail "malformed spec produced MQTT messages for sda_9/sda_xx"
+fi
+expect_message \
+  "-h localhost -p 1883 -t ${BASE_TOPIC}/sda_5/state -m $(payload_of "$(raw_of sda 5)") -q 1"
+pass "publish: malformed cache spec skipped loudly, rest of drive unaffected"
 
 if [[ "$MODE_BROKER" != "true" ]]; then
   echo "ALL TESTS PASSED"
