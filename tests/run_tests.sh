@@ -212,6 +212,26 @@ grep -q 'unknown key "typo_key"' "${TMP_DIR}/discover_badcfg.err" \
   || fail "cache written despite invalid config"
 pass "discover: invalid config aborts loudly, cache stays empty"
 
+echo "=== Phase 1c: unreadable drives abort discover ==="
+
+# When smartctl -i fails for ALL drives (e.g. missing root privileges),
+# discovery must abort loudly and leave the cache empty instead of
+# "succeeding" with zero drives.
+NOFIX_MOCKS="${TMP_DIR}/mocks-nofixtures"
+mkdir -p "$NOFIX_MOCKS" "${TMP_DIR}/cache_nofix"
+if MOCKS_DIR="$NOFIX_MOCKS" bash "${ROOT_DIR}/discover_sensors.sh" \
+    -c "${TMP_DIR}/cache_nofix" -t "$BASE_TOPIC" \
+    2>"${TMP_DIR}/discover_nofix.err"; then
+  fail "discover with unreadable drives exited zero"
+fi
+grep -q "Error: smartctl returned no drive information for any of the" \
+  "${TMP_DIR}/discover_nofix.err" \
+  || fail "all-drives-unreadable error missing: $(cat "${TMP_DIR}/discover_nofix.err")"
+[[ -f "${TMP_DIR}/cache_nofix/drives.cache" \
+  && ! -s "${TMP_DIR}/cache_nofix/drives.cache" ]] \
+  || fail "cache written despite unreadable drives"
+pass "discover: unreadable drives abort loudly, cache stays empty"
+
 echo "=== Phase 2: publish_sensors.sh (recording mode) ==="
 
 # Extend the cache with edge cases:
@@ -326,6 +346,24 @@ fi
 expect_message \
   "-h localhost -p 1883 -t ${BASE_TOPIC}/sda_5/state -m $(payload_of "$(raw_of sda 5)") -q 1"
 pass "publish: malformed cache spec skipped loudly, rest of drive unaffected"
+
+echo "=== Phase 2c: all drives unreadable aborts publish ==="
+
+# When smartctl -A fails for every cached drive (environment problem),
+# publish must abort loudly and emit NO MQTT traffic at all - in
+# particular no mass retained-offline that would wipe the previous
+# state in Home Assistant.
+printf 'sdq|FakeDisk1|FAKE001|1 TB|hdd|5,194\n' > "$CACHE_FILE"
+printf 'sdr|FakeDisk2|FAKE002|1 TB|hdd|5,194\n' >> "$CACHE_FILE"
+: > "$PUB_LOG"
+bash "${ROOT_DIR}/publish_sensors.sh" -c "$CACHE_DIR" -t "$BASE_TOPIC" \
+  2>"${TMP_DIR}/publish_nofix.err" \
+  && fail "publish with all drives unreadable exited zero"
+grep -q "Error: smartctl returned no data for any of the 2 cached drive" \
+  "${TMP_DIR}/publish_nofix.err" \
+  || fail "all-drives-unreadable error missing: $(cat "${TMP_DIR}/publish_nofix.err")"
+[[ ! -s "$PUB_LOG" ]] || fail "publish emitted MQTT traffic despite abort: $(head -3 "$PUB_LOG")"
+pass "publish: all drives unreadable aborts loudly without publishing"
 
 if [[ "$MODE_BROKER" != "true" ]]; then
   echo "ALL TESTS PASSED"
