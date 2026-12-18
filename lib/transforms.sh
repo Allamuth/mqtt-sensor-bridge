@@ -11,6 +11,9 @@ readonly _MQTT_SENSOR_TRANSFORMS_SOURCED=1
 # A transform is any function named transform_<name>:
 #   $1      - the attribute value to transform (raw or normalized,
 #             as configured in the sensor config)
+#   $2      - sector size in bytes from the matched drive entry's
+#             sector_size field (empty if unset; required by transforms
+#             that need it)
 #   STDOUT  - the transformed value (exactly one line)
 #   Returns - 0 on success; non-zero means the transform failed (the
 #             reading is treated as an error by publish_sensors.sh)
@@ -27,30 +30,47 @@ readonly _MQTT_SENSOR_TRANSFORMS_SOURCED=1
 #######################################
 
 #######################################
-# STUB until 2.5: pass the value through unchanged.
-# Real implementation: treat the raw value as a hour count.
+# Extract the leading hour count from power-on hours style values:
+# "38317h+15m+44.145s" -> "38317". Input that does not start with
+# <number>h is a transform failure (loud; the sensor goes offline).
 # Arguments:
 #   $1 - attribute value
 # Outputs:
-#   The unmodified value on STDOUT.
+#   The hour count on STDOUT.
+# Returns:
+#   1 if the value does not match ^[0-9]+h.
 #######################################
 transform_hours_prefix() {
   local value="$1"
-  printf '%s\n' "$value"
+  if [[ "$value" =~ ^([0-9]+)h ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+    return 0
+  fi
+  echo "transform_hours_prefix: value '${value}' does not start with <number>h" >&2
+  return 1
 }
 
 #######################################
-# STUB until 2.5: pass the value through unchanged.
-# Real implementation: convert LBA counts to bytes using the entry's
-# sector_size.
+# Convert an LBA count to bytes using the drive's sector size.
 # Arguments:
-#   $1 - attribute value
+#   $1 - attribute value (LBA count)
+#   $2 - sector size in bytes (config entry's sector_size)
 # Outputs:
-#   The unmodified value on STDOUT.
+#   The size in bytes on STDOUT.
+# Returns:
+#   1 if the value is not numeric or sector_size is missing/invalid.
 #######################################
 transform_lba_to_bytes() {
-  local value="$1"
-  printf '%s\n' "$value"
+  local value="$1" sector_size="${2:-}"
+  if [[ ! "$value" =~ ^[0-9]+$ ]]; then
+    echo "transform_lba_to_bytes: value '${value}' is not numeric" >&2
+    return 1
+  fi
+  if [[ ! "$sector_size" =~ ^[1-9][0-9]*$ ]]; then
+    echo "transform_lba_to_bytes: sector_size not set or invalid; set \"sector_size\" in the drive's config entry" >&2
+    return 1
+  fi
+  echo $(( value * sector_size ))
 }
 
 # User-defined transforms, loaded once at source time. Duplicates are a

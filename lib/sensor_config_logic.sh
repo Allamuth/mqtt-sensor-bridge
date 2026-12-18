@@ -46,6 +46,28 @@ validate_config_root_checks() {
 }
 
 #######################################
+# Validation chunk: per-entry checks (currently sector_size).
+# Emits one error string per problem on STDOUT (empty output = valid).
+# Arguments:
+#   $1 - path to the config file
+# Returns:
+#   jq's exit code (nonzero = the chunk itself crashed).
+#######################################
+validate_config_entry_checks() {
+  local config_file="$1"
+  jq -r '
+    . as $r
+    | ($r.drives? // null) | select(type == "array") | to_entries[] as $e
+    | ("drives[\($e.key)]") as $w
+    | ( if (($e.value.sector_size? // null) == null) then empty
+        elif (($e.value.sector_size? | type) == "number"
+              and ($e.value.sector_size? | floor) == $e.value.sector_size?
+              and $e.value.sector_size? > 0) then empty
+        else "\($w).sector_size: must be a positive integer (bytes per sector)" end )
+  ' "$config_file"
+}
+
+#######################################
 # Validation chunk: per-entry match-object checks.
 # Emits one error string per problem on STDOUT (empty output = valid).
 # Arguments:
@@ -168,7 +190,8 @@ validate_sensor_config() {
   fi
 
   local errors="" chunk_out chunk_rc chunk
-  for chunk in validate_config_root_checks validate_config_match_checks \
+  for chunk in validate_config_root_checks validate_config_entry_checks \
+               validate_config_match_checks \
                validate_config_attributes_checks; do
     chunk_out="$("$chunk" "$config_file")"
     chunk_rc=$?
@@ -256,8 +279,10 @@ load_sensor_config() {
 #   $1 serial, $2 model, $3 family (empty string = unknown/not reported)
 # Outputs:
 #   One line per attribute of the winning entry on STDOUT:
-#   attr<TAB>source<TAB>transform<TAB>device_class<TAB>unit<TAB>name
-#   (defaults: source "raw", transform/device_class/unit empty, name = id).
+#   attr<TAB>source<TAB>transform<TAB>device_class<TAB>unit<TAB>name<TAB>sector_size
+#   (defaults: source "raw", transform/device_class/unit/sector_size
+#   empty, name = id; sector_size is the entry-level value, the same on
+#   every line).
 #   Nothing if no config is loaded, no entry matches, or the winning entry
 #   defines no attributes. Ambiguity warnings on STDERR.
 # Returns:
@@ -310,13 +335,15 @@ match_drive_config() {
 
   local attrs rc=0
   attrs="$(jq -r --argjson idx "${winners[0]}" '
-    (.drives[$idx].attributes? // {}) | to_entries[]
+    (.drives[$idx].sector_size? // "") as $ss
+    | (.drives[$idx].attributes? // {}) | to_entries[]
     | [ .key,
         (.value.source? // "raw"),
         (.value.transform? // ""),
         (.value.device_class? // ""),
         (.value.unit? // ""),
-        (.value.name? // .key) ] | @tsv' \
+        (.value.name? // .key),
+        $ss ] | @tsv' \
     <<< "$SENSOR_CONFIG_JSON")" || rc=$?
   if (( rc != 0 )); then
     echo "Error: internal: config attribute extraction crashed (jq rc=${rc})" >&2
