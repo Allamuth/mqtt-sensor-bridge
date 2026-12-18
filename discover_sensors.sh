@@ -265,13 +265,15 @@ handle_drives() {
           drive_type="nvme"
           ;;
         sd*|hd*|vd*)
-          # || true: a failing smartctl (e.g. missing root privileges)
-          # must not kill the script via set -e; the empty-output check
-          # below handles the failure.
-          smartctl_output=$(smartctl -i "/dev/${drive}" 2>/dev/null) || true
-
-          # check if smartctl -i reports if not error
-          if [[ -z "$smartctl_output" ]]; then
+          # || true: a failing smartctl must not kill the script via
+          # set -e. Real smartctl prints a banner to STDOUT even on
+          # failure (e.g. permission denied), so the exit code decides:
+          # bits 0-1 (parse error, device open failure) mean no usable
+          # data; higher bits (SMART/health problems) still come with a
+          # full table and must be used.
+          local info_rc=0
+          smartctl_output=$(smartctl -i "/dev/${drive}" 2>/dev/null) || info_rc=$?
+          if (( (info_rc & 3) != 0 )) || [[ -z "$smartctl_output" ]]; then
             echo "ERROR: Could not get info for ${drive}" >&2
             info_failures=$((info_failures + 1))
             continue
@@ -357,9 +359,9 @@ handle_drives() {
       local drive_path="/dev/${drive%%|*}"
       local drive_name="${drive%%|*}"
       local -a raw_ids=() detected_attributes=()
-      local attribute_output
-      attribute_output=$(smartctl -A "$drive_path" 2>/dev/null) || true
-      if [[ -z "$attribute_output" ]]; then
+      local attribute_output attr_rc=0
+      attribute_output=$(smartctl -A "$drive_path" 2>/dev/null) || attr_rc=$?
+      if (( (attr_rc & 3) != 0 )) || [[ -z "$attribute_output" ]]; then
         echo "WARNING: Could not get SMART attributes for ${drive_path}" >&2
         continue
       fi

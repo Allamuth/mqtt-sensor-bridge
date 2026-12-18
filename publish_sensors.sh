@@ -154,8 +154,11 @@ handle_publish() {
 
   #######################################
   # Read the SMART attribute table of a drive with a single smartctl call.
-  # smartctl exits nonzero on failing SMART health while still printing
-  # the table, so only an empty output is treated as a failure.
+  # Real smartctl prints a banner to STDOUT even on failure (e.g.
+  # permission denied), so the exit code decides: bits 0-1 (command line
+  # parse error, device open failure) mean no usable data. Higher bits
+  # (SMART command problems, failing health) still come with a full
+  # attribute table and must be used.
   # Globals:
   #   None
   # Arguments:
@@ -163,16 +166,17 @@ handle_publish() {
   # Outputs:
   #   Writes a warning to STDERR if attributes cannot be read.
   # Returns:
-  #   1 if no attribute table was returned.
+  #   1 if no usable attribute table was returned.
   #   0 on success.
   # Creates:
   #   SMART_OUTPUT - Full smartctl attribute output.
   #######################################
   fetch_smart_output() {
     local drive_path="$1"
+    local rc=0
 
-    SMART_OUTPUT="$(smartctl -A "$drive_path" 2>/dev/null || true)"
-    if [[ -z "$SMART_OUTPUT" ]]; then
+    SMART_OUTPUT="$(smartctl -A "$drive_path" 2>/dev/null)" || rc=$?
+    if (( (rc & 3) != 0 )) || [[ -z "$SMART_OUTPUT" ]]; then
       echo "WARNING: Could not read SMART attributes for ${drive_path}" >&2
       return 1
     fi
