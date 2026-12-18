@@ -22,6 +22,9 @@ Home Assistant auto-discovery:
 - `mosquitto_pub` (from mosquitto-clients package)
 - `jq` (for JSON processing)
 - `nc` (e.g. netcat-openbsd, for the broker reachability check)
+- Root privileges: `smartctl` needs them to read drive data. When not a
+  single drive is readable, the scripts abort loudly instead of
+  publishing empty or all-offline state.
 
 ## Usage
 
